@@ -565,6 +565,11 @@ export default class Spaces extends View {
   openProject(w, cx) {
     const cwd = place(w, panes())
     if (!cwd || w.name === '~' || isHome(cwd)) return
+    // Opening a project counts as using its space, even without switching there.
+    if (this.touchRecent(w.id)) {
+      this.saveHistory()
+      cx.notify()
+    }
     cx.spawn(async () => {
       try {
         let args = ['--new-window']

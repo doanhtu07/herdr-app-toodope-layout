@@ -12,7 +12,7 @@ TooDope layout for Herdr App.
   - Active-terminal count for space
   - File-change count for space
   - Copy absolute path button for space
-  - Open in VS Code button for space
+  - Open in VS Code button for space (also marks it the most recent space)
   - A space info tooltip
 - **Agents panel:** open Agents from the top bar alongside Files and Changes. The panel retains Herdr's status, grouping, sorting, pinning, and sub-agent controls.
 - **Tabs:** an active-terminal indicator and Files, Changes, and Agents panel controls.
