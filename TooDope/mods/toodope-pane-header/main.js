@@ -101,6 +101,7 @@ export default class PaneHeader extends View {
     if (!p) return div()
 
     const name =
+      p.name ||
       ((p.program?.agent || p.program?.shell) && p.program.name) ||
       p.title ||
       p.program?.name ||
