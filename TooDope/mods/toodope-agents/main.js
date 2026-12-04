@@ -18,7 +18,24 @@ import {
   closeOverlay,
   props,
   layout,
+  layoutOptions,
 } from 'herdr'
+
+// Agent address -> helpers folded (true) or shown (false), as the person last
+// chose. Read fresh each time: copies of this mod share the store.
+function helperChoices() {
+  try {
+    const value = JSON.parse(localStorage.getItem('helpers.folded') ?? '{}')
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+const saveHelperChoices = (choices) =>
+  localStorage.setItem('helpers.folded', JSON.stringify(choices))
 
 function find(node, id) {
   if (node?.id === id) return node
@@ -365,6 +382,8 @@ export default class Agents extends View {
     const tabbed = props()?.tabbed === true
     const sort = sortOf()
     let list = agents()
+    const total = list.length
+    const needs = list.filter((a) => a.status === 'blocked').length
     this.listed = new Map(list.map((a) => [a.address, a.status]))
     const all = terminals()
     this.migratePins(all)
@@ -408,21 +427,30 @@ export default class Agents extends View {
     list = [...pinned, ...rest]
     setAgentOrder(list.map((a) => a.address))
 
+    const helperFolded = (a, subs) => {
+      const forced = subs.some((s) => kidStatus(s.t, this.listed) === 'blocked')
+      const choices = helperChoices()
+      return (
+        (choices[a.address] ?? layoutOptions().helpers === 'folded') && !forced
+      )
+    }
+
     const withKids = (a, i) => {
       const subs = collapsed ? [] : this.tree(all, a.address)
-      const r = row(a, i, subs)
-      if (this.folded.has(a.address)) return [r]
+      const folded = subs.length > 0 && helperFolded(a, subs)
+      const r = row(a, i, subs, folded)
+      if (folded) return [r]
       return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))]
     }
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
-    const fold = (a, subs) => {
+    const fold = (a, subs, folded) => {
       const sts = subs.map((s) => kidStatus(s.t, this.listed))
       const top = sts.reduce(
         (m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m),
         null,
       )
-      const open = !this.folded.has(a.address)
+      const open = !folded
       return div()
         .id(`fold-${a.address}`)
         .h(18)
@@ -443,7 +471,7 @@ export default class Agents extends View {
         )
         .on_click((_e, cx) => {
           cx.stop_propagation()
-          open ? this.folded.add(a.address) : this.folded.delete(a.address)
+          saveHelperChoices({ ...helperChoices(), [a.address]: open })
           cx.notify()
         })
         .child(
@@ -493,7 +521,7 @@ export default class Agents extends View {
         detail.set(a.address, label(a))
     }
 
-    const row = (a, i, subs = []) => {
+    const row = (a, i, subs = [], folded = false) => {
       const pic = icon(a.program, 16, t.foreground)
       const more = detail.get(a.address)
       // An agent on another machine (`vps/t7`) says which.
@@ -607,9 +635,10 @@ export default class Agents extends View {
               .when(subs.length > 0, (el) =>
                 el.on_click((_e, cx) => {
                   cx.stop_propagation()
-                  this.folded.has(a.address)
-                    ? this.folded.delete(a.address)
-                    : this.folded.add(a.address)
+                  saveHelperChoices({
+                    ...helperChoices(),
+                    [a.address]: !folded,
+                  })
                   cx.notify()
                 }),
               )
@@ -644,7 +673,7 @@ export default class Agents extends View {
         .when(Boolean(machine), (el) =>
           el.child(div().text_size(10).text_color(t.dim).child(machine)),
         )
-        .when(subs.length > 0, (el) => el.child(fold(a, subs)))
+        .when(subs.length > 0, (el) => el.child(fold(a, subs, folded)))
         .when(this.hovered === a.address, (el) => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), (el) =>
           el.child(
@@ -756,11 +785,28 @@ export default class Agents extends View {
             .items_center()
             .justify_between()
             .child(
-              div()
-                .text_size(11.5)
-                .font_medium()
-                .text_color(t.dim)
-                .child('Agents'),
+              h_flex()
+                .gap(6)
+                .items_center()
+                .child(
+                  div()
+                    .text_size(11.5)
+                    .font_medium()
+                    .text_color(t.dim)
+                    .child('Agents'),
+                )
+                .when(total > 0, (el) =>
+                  el.child(
+                    div().text_color(t.dim).opacity(0.8).child(String(total)),
+                  ),
+                )
+                .when(needs > 0, (el) =>
+                  el.child(
+                    div()
+                      .text_color(t.blocked)
+                      .child(`${needs} ${needs === 1 ? 'needs' : 'need'} you`),
+                  ),
+                ),
             )
             .child(this.sortButton(t, sort)),
         ),
@@ -794,6 +840,7 @@ export default class Agents extends View {
           .flex_1()
           .min_h(0)
           .px(collapsed ? 0 : 8)
+          .pb(8)
           .overflow_y_scrollbar()
           .mode('always')
           .children(rows),

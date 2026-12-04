@@ -1,6 +1,6 @@
 import { View, div, svg, image } from 'gpui-kit'
 import { h_flex } from 'gpui-base'
-import { panes, props, run, theme, home, spaces, notify } from 'herdr'
+import { panes, props, run, theme, home, spaces, notify, shared } from 'herdr'
 
 function icon(p, size, color) {
   if (!p?.icon) return null
@@ -19,6 +19,43 @@ function folder(cwd) {
     : cwd.startsWith(h + '/')
       ? '~' + cwd.slice(h.length)
       : cwd
+}
+
+// A program that paints its own background (a full-screen app, say) also tints
+// the header, so the tab, header and program read as one surface.
+function programInk(theme, background) {
+  const rgb = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16))
+  const linear = (channel) => {
+    const srgb = channel / 255
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+  }
+  const light =
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+  const ink = (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? 0 : 255
+  const mix = (weight) =>
+    '#' +
+    rgb
+      .map((channel) =>
+        Math.round(channel + (ink - channel) * weight)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')
+  const foreground = mix(1)
+  return {
+    ...theme,
+    foreground,
+    muted: foreground,
+    dim: mix(0.78),
+    hover: mix(0.12),
+    input: mix(0.12),
+    raised: mix(0.1),
+    selected: mix(0.16),
+    accent: foreground,
+    working: foreground,
+    blocked: foreground,
+    done: foreground,
+  }
 }
 
 function agentInstructions(address, pane, space, tab, cwd) {
@@ -96,9 +133,11 @@ export default class PaneHeader extends View {
   }
 
   render() {
-    const t = theme()
+    const base = theme()
     const p = this.me()
     if (!p) return div()
+    const background = p.program_background
+    const t = background ? programInk(base, background) : base
 
     const name =
       p.name ||
@@ -113,6 +152,15 @@ export default class PaneHeader extends View {
     const identifier = terminal ?? pane
     const space = spaces().find((s) => s.tabs?.some((tab) => tab.id === p.tab))
     const tab = space?.tabs?.find((item) => item.id === p.tab)
+    // A green dot means this pane has a foreground process, not merely focus:
+    // the same active terminals the tab bar and status footer count.
+    const running =
+      Boolean(terminal) &&
+      Object.values(shared('space.activeTerminals') ?? {}).some((list) =>
+        (Array.isArray(list) ? list : []).some(
+          (item) => item.terminal === terminal,
+        ),
+      )
     const details = [
       ['Terminal ID', terminal],
       ['Pane ID', pane],
@@ -135,142 +183,163 @@ export default class PaneHeader extends View {
       ? `Terminal ID: ${terminal}\nPane ID: ${pane}\nClick to copy all details`
       : `Pane ID: ${pane}\nClick to copy all details`
 
-    return h_flex()
-      .id(`pane-head-${pane}`)
-      .size_full()
-      .px(10)
-      .gap(8)
-      .items_center()
-      .bg(t.background)
-      .border_b(1)
-      .border_color(t.border)
-      .text_size(12)
-      .on_hover((hovered, cx) => {
-        this.hovered = hovered
-        cx.notify()
-      })
-      .on_click(() => run('pane.focus', { pane }))
-      .when(Boolean(pic), (el) => el.child(pic))
-      .child(
-        div()
-          .flex_none()
-          .truncate()
-          .max_w(260)
-          .font_medium()
-          .text_color(t.foreground)
-          .child(name),
-      )
-      .child(
-        div()
-          .flex_1()
-          .min_w(0)
-          .truncate()
-          .text_color(t.dim)
-          .child(folder(p.cwd)),
-      )
-      .when(st === 'working', (el) =>
-        el.child(
-          svg('mods/workspace-chrome/spinner.svg')
-            .size(12)
-            .flex_none()
-            .text_color(t.working)
-            .spin(900),
-        ),
-      )
-      .when(st === 'blocked', (el) =>
-        el.child(
+    return (
+      h_flex()
+        .id(`pane-head-${pane}`)
+        .size_full()
+        .px(14)
+        .gap(8)
+        .items_center()
+        .when(!background, (el) => el.bg(t.background))
+        .when(!background, (el) => el.border_b(1).border_color(t.border))
+        .text_size(12.5)
+        .on_hover((hovered, cx) => {
+          this.hovered = hovered
+          cx.notify()
+        })
+        .on_click(() => run('pane.focus', { pane }))
+        .when(Boolean(pic), (el) =>
+          el.child(
+            div()
+              .flex_none()
+              .opacity(p.focused || background ? 1 : 0.6)
+              .child(pic),
+          ),
+        )
+        // The same green dot the tab bar uses, shown while this pane has a
+        // foreground process, between the program icon and the pane name.
+        .when(running, (el) =>
+          el.child(
+            div()
+              .id(`pane-active-${pane}`)
+              .size(6)
+              .flex_none()
+              .rounded(3)
+              .bg(t.ansi2)
+              .tooltip('Foreground process running'),
+          ),
+        )
+        .child(
           div()
             .flex_none()
+            .truncate()
+            .max_w(260)
+            .font_medium()
+            .text_color(p.focused || background ? t.foreground : t.muted)
+            .child(name),
+        )
+        .child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_color(t.dim)
+            .child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)),
+        )
+        .when(st === 'working', (el) =>
+          el.child(
+            svg('mods/workspace-chrome/spinner.svg')
+              .size(12)
+              .flex_none()
+              .text_color(t.working)
+              .spin(900),
+          ),
+        )
+        .when(st === 'blocked', (el) =>
+          el.child(
+            div()
+              .flex_none()
+              .px(6)
+              .h(18)
+              .flex()
+              .items_center()
+              .rounded(5)
+              .bg(t.blocked + '26')
+              .text_size(10.5)
+              .font_semibold()
+              .text_color(t.blocked)
+              .child('Needs you'),
+          ),
+        )
+        .when(st === 'done', (el) =>
+          el.child(div().size(7).flex_none().rounded(4).bg(t.done)),
+        )
+        .when(this.hovered, (el) =>
+          el
+            .child(
+              this.button(t, `ph-r-${pane}`, 'split-right', 'pane.split', {
+                direction: 'right',
+                pane,
+              }),
+            )
+            .child(
+              this.button(t, `ph-d-${pane}`, 'split-down', 'pane.split', {
+                direction: 'down',
+                pane,
+              }),
+            )
+            .child(
+              this.button(
+                t,
+                `ph-z-${pane}`,
+                p.zoomed ? 'unzoom' : 'zoom',
+                'pane.zoom',
+                {
+                  pane,
+                },
+              ),
+            )
+            .child(
+              this.button(t, `ph-x-${pane}`, 'close', 'pane.close', { pane }),
+            ),
+        )
+        .when(Boolean(terminal), (el) =>
+          el.child(
+            this.copyButton(
+              t,
+              `ph-instr-${pane}`,
+              'agent-prompt',
+              'Copy agent instructions',
+              (cx) => {
+                cx.write_to_clipboard(
+                  agentInstructions(terminal, pane, space, tab, p.cwd),
+                )
+                notify({
+                  title: 'Copied agent instructions',
+                  body: identifier,
+                  level: 'success',
+                })
+              },
+            ),
+          ),
+        )
+        .child(
+          div()
+            .id(`pane-id-${pane}`)
+            .flex_none()
             .px(6)
-            .h(18)
+            .h(20)
             .flex()
             .items_center()
             .rounded(5)
-            .bg(t.blocked + '26')
+            .bg(t.selected)
             .text_size(10.5)
             .font_semibold()
-            .text_color(t.blocked)
-            .child('Needs you'),
-        ),
-      )
-      .when(st === 'done', (el) =>
-        el.child(div().size(7).flex_none().rounded(4).bg(t.done)),
-      )
-      .when(this.hovered, (el) =>
-        el
-          .child(
-            this.button(t, `ph-r-${pane}`, 'split-right', 'pane.split', {
-              direction: 'right',
-              pane,
-            }),
-          )
-          .child(
-            this.button(t, `ph-d-${pane}`, 'split-down', 'pane.split', {
-              direction: 'down',
-              pane,
-            }),
-          )
-          .child(
-            this.button(
-              t,
-              `ph-z-${pane}`,
-              p.zoomed ? 'unzoom' : 'zoom',
-              'pane.zoom',
-              {
-                pane,
-              },
-            ),
-          )
-          .child(
-            this.button(t, `ph-x-${pane}`, 'close', 'pane.close', { pane }),
-          ),
-      )
-      .when(Boolean(terminal), (el) =>
-        el.child(
-          this.copyButton(
-            t,
-            `ph-instr-${pane}`,
-            'agent-prompt',
-            'Copy agent instructions',
-            (cx) => {
-              cx.write_to_clipboard(
-                agentInstructions(terminal, pane, space, tab, p.cwd),
-              )
+            .text_color(t.foreground)
+            .tooltip(identifierHint)
+            .cursor_pointer()
+            .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => {
+              cx.stop_propagation()
+              cx.write_to_clipboard(details)
               notify({
-                title: 'Copied agent instructions',
+                title: 'Copied pane details',
                 body: identifier,
                 level: 'success',
               })
-            },
-          ),
-        ),
-      )
-      .child(
-        div()
-          .id(`pane-id-${pane}`)
-          .flex_none()
-          .px(6)
-          .h(20)
-          .flex()
-          .items_center()
-          .rounded(5)
-          .bg(t.selected)
-          .text_size(10.5)
-          .font_semibold()
-          .text_color(t.foreground)
-          .tooltip(identifierHint)
-          .cursor_pointer()
-          .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => {
-            cx.stop_propagation()
-            cx.write_to_clipboard(details)
-            notify({
-              title: 'Copied pane details',
-              body: identifier,
-              level: 'success',
             })
-          })
-          .child(identifier),
-      )
+            .child(identifier),
+        )
+    )
   }
 }

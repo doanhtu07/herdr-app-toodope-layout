@@ -4,5 +4,19 @@
   "cloned_from": {
     "name": "workspace-status",
     "version": "0.1.13"
-  }
+  },
+  "palette": [
+    {
+      "title": "Copy path",
+      "command": "toodope-workspace-status.copy-path",
+      "group": "TooDope",
+      "words": "clipboard cwd folder directory absolute"
+    },
+    {
+      "title": "Open in VS Code",
+      "command": "toodope-workspace-status.open-vscode",
+      "group": "TooDope",
+      "words": "code editor project folder"
+    }
+  ]
 }

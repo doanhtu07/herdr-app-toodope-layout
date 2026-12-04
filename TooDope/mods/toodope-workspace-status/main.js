@@ -162,6 +162,8 @@ export default class WorkspaceStatus extends View {
         const command = await nextCommand()
         if (command === 'recent') this.openHistory()
         else if (command === 'new-space') this.newSpace(cx)
+        else if (command === 'copy-path') this.copyChosenPath(cx)
+        else if (command === 'open-vscode') this.openChosenProject(cx)
       }
     })
   }
@@ -343,6 +345,21 @@ export default class WorkspaceStatus extends View {
     })
   }
 
+  // The footer and the palette act on the pane being used, not the first pane
+  // in the space: copy-path, VS Code, branch and changed files follow it.
+  chosenContext(sp = spaces(), ps = panes()) {
+    const space = sp.find((s) => s.active)
+    const tabs = new Set((space?.tabs ?? []).map((tab) => tab.id))
+    const mine = ps.filter((pane) => tabs.has(pane.tab))
+    const chosen = mine.find((pane) => pane.focused) ?? mine[0] ?? null
+    const cwd = chosen?.cwd ?? (space ? place(space, ps) : null)
+    return { space, chosen, cwd }
+  }
+
+  hasProject(space, cwd) {
+    return Boolean(cwd) && space?.name !== '~' && !isHome(cwd)
+  }
+
   copyPath(cwd, cx) {
     if (!cwd) return
     cx.write_to_clipboard(cwd)
@@ -399,6 +416,34 @@ export default class WorkspaceStatus extends View {
     })
   }
 
+  // The palette's commands mirror the footer's buttons, using the pane chosen
+  // when the command runs rather than when the palette opened.
+  copyChosenPath(cx) {
+    const { cwd } = this.chosenContext()
+    if (!cwd) {
+      notify({
+        title: 'No folder to copy',
+        body: 'The chosen pane has no folder path.',
+        level: 'info',
+      })
+      return
+    }
+    this.copyPath(cwd, cx)
+  }
+
+  openChosenProject(cx) {
+    const { space, cwd } = this.chosenContext()
+    if (!this.hasProject(space, cwd)) {
+      notify({
+        title: 'No project to open',
+        body: 'The chosen pane has no project folder.',
+        level: 'info',
+      })
+      return
+    }
+    this.openProject(space, cwd, cx)
+  }
+
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
   hint(t) {
@@ -430,13 +475,19 @@ export default class WorkspaceStatus extends View {
 
   render() {
     const t = theme()
-    const space = spaces().find((s) => s.active)
-    const cwd = space ? place(space, panes()) : null
-    const project = Boolean(cwd) && space.name !== '~' && !isHome(cwd)
-    const list = agents()
-    const needs = list.filter((a) => a.status === 'blocked').length
     const sp = spaces()
     const ps = panes()
+    const { space, chosen, cwd } = this.chosenContext(sp, ps)
+    const gitKey =
+      space && cwd ? JSON.stringify([space.machine ?? null, cwd]) : null
+    const git = gitKey ? shared('space.gitInfo')?.[gitKey] : null
+    const branch = chosen
+      ? (chosen.branch ?? git?.branch ?? null)
+      : (space?.branch ?? null)
+    const changed = typeof git?.changed === 'number' ? git.changed : undefined
+    const project = this.hasProject(space, cwd)
+    const list = agents()
+    const needs = list.filter((a) => a.status === 'blocked').length
     const activeTabCounts = new Map()
     const activeBySpace = {}
     const activeCounts = activeTerminalCounts(
@@ -470,7 +521,6 @@ export default class WorkspaceStatus extends View {
       (total, count) => total + count,
       0,
     )
-    const changed = space ? shared('space.changeCounts')?.[space.id] : undefined
 
     const root = layout()
     const panel = find(root, 'panel')
@@ -575,20 +625,18 @@ export default class WorkspaceStatus extends View {
               .child(`${active} active`),
           ),
       )
-      .when(Boolean(space?.branch) || typeof changed === 'number', (el) =>
+      .when(Boolean(branch) || typeof changed === 'number', (el) =>
         el.child(div().w(1).h(14).flex_none().bg(t.border)).child(
           h_flex()
             .gap(12)
             .items_center()
-            .when(Boolean(space?.branch), (el) =>
-              el.child(label('branch', space.branch)),
-            )
+            .when(Boolean(branch), (el) => el.child(label('branch', branch)))
             .when(typeof changed === 'number', (el) =>
               el.child(
                 h_flex()
                   .gap(6)
                   .items_center()
-                  .tooltip(`${changed} changed files in the active space`)
+                  .tooltip(`${changed} changed files in the chosen pane`)
                   .child(svg('mods/workspace-chrome/file-text.svg').size(13))
                   .child(`${changed} changed`),
               ),

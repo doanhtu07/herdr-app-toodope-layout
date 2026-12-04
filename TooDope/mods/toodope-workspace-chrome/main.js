@@ -9,6 +9,7 @@ import {
   setShared,
   updates,
   layout,
+  layoutOptions,
 } from 'herdr'
 
 function find(node, id) {
@@ -24,17 +25,41 @@ function find(node, id) {
 const narrow = () => (find(layout(), 'sidebar')?.size?.px ?? Infinity) < 160
 
 function toggleSidebar() {
-  const width = find(layout(), 'sidebar')?.size?.px
-  if (!narrow()) setShared('sidebar.width', width)
-  setShared('sidebar.collapsed', !narrow())
-  run('layout.resize', {
-    id: 'sidebar',
-    px: narrow()
-      ? (shared('sidebar.width') ?? 268)
-      : window()?.platform === 'macos'
-        ? 76
-        : 44,
-  })
+  const root = layout()
+  const sidebar = find(root, 'sidebar')
+  if (!sidebar) return
+  const width = sidebar.size?.px ?? 268
+  const wide = width >= 160
+
+  if (sidebar.hidden || !wide) {
+    if (wide) setShared('sidebar.width', width)
+    const remembered = shared('sidebar.width')
+    run('layout.resize', {
+      id: 'sidebar',
+      px: wide
+        ? width
+        : typeof remembered === 'number' && remembered >= 160
+          ? remembered
+          : 268,
+    })
+    run('layout.show', { id: 'sidebar' })
+    run('layout.hide', { id: 'sheet-left-margin' })
+    setShared('sidebar.collapsed', false)
+    return
+  }
+
+  setShared('sidebar.width', width)
+  setShared('sidebar.collapsed', true)
+
+  if (layoutOptions().sidebar_button === 'hide') {
+    run('layout.hide', { id: 'sidebar' })
+    run('layout.show', { id: 'sheet-left-margin' })
+  } else {
+    run('layout.resize', {
+      id: 'sidebar',
+      px: window()?.platform === 'macos' ? 76 : 44,
+    })
+  }
 }
 
 export default class WorkspaceChrome extends View {

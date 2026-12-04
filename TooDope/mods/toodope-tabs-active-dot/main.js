@@ -1,5 +1,5 @@
 import { View, div, svg, image } from 'gpui-kit'
-import { h_flex } from 'gpui-base'
+import { h_flex, Scrollbar, ScrollHandle } from 'gpui-base'
 import {
   spaces,
   panes,
@@ -14,7 +14,31 @@ import {
 
 const TAB_DRAG_DELAY = 200
 const TAB_DRAG_DISTANCE = 6
-const TAB_GAP = 6
+const TAB_HEIGHT = 35
+
+// Black or white text, whichever reads better on a program's background.
+function inkOn(hex) {
+  const lin = (v) =>
+    (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)))
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? '#000000' : '#ffffff'
+}
+
+function mix(background, foreground, weight) {
+  return (
+    '#' +
+    [1, 3, 5]
+      .map((i) => {
+        const base = parseInt(background.slice(i, i + 2), 16)
+        const ink = parseInt(foreground.slice(i, i + 2), 16)
+        return Math.round(base + (ink - base) * weight)
+          .toString(16)
+          .padStart(2, '0')
+      })
+      .join('')
+  )
+}
 
 function tabMoveIndex(tabs, sourceID, targetID, after) {
   const from = tabs.findIndex((tab) => tab.id === sourceID)
@@ -51,6 +75,34 @@ function lead(panes, tab) {
   )
 }
 
+// Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
+const clean = (s) =>
+  (s ?? '')
+    .replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, '')
+    .replace(/^\[ [!.] \] /, '')
+    .trim()
+
+// A tab Herdr named (unnamed, or after its program) follows its agent's live
+// title, as the agents list does; a name the person gave stays.
+function label(tab, leadPane) {
+  const prog = leadPane?.program?.name
+  const base = tab.named ? tab.name : (prog ?? 'Terminal')
+  if (!leadPane?.program?.agent) return base
+  const live = clean(leadPane.title)
+  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
+  const path = /^[~/]|^[A-Za-z]:\\/.test(
+    (leadPane.title ?? '').replace(/^[^\p{L}\p{N}~/]+/u, ''),
+  )
+  const telling =
+    live &&
+    live !== leadPane.terminal &&
+    live !== prog &&
+    !path &&
+    !live.includes('@') &&
+    live.toLowerCase() !== leadPane.program.key
+  return (tab.name === prog || !tab.named) && telling ? live : base
+}
+
 function agentsIcon(t) {
   return div()
     .relative()
@@ -77,46 +129,6 @@ function agentsIcon(t) {
     )
 }
 
-function programTile(t, program, status) {
-  const statusColor = status && status !== 'idle' ? t[status] : null
-
-  return div()
-    .relative()
-    .flex_none()
-    .w(22)
-    .h(22)
-    .rounded(6)
-    .border(1)
-    .border_color('#ffffff14')
-    .bg(program?.tile ?? t.surface)
-    .flex()
-    .items_center()
-    .justify_center()
-    .when(Boolean(program?.icon), (el) =>
-      el.child(
-        program.tint
-          ? svg(program.icon)
-              .size(13)
-              .text_color(program.color ?? t.foreground)
-          : image(program.icon).w(13).h(13),
-      ),
-    )
-    .when(Boolean(statusColor), (el) =>
-      el.child(
-        div()
-          .absolute()
-          .top(-3)
-          .right(-3)
-          .w(9)
-          .h(9)
-          .rounded_full()
-          .border(2)
-          .border_color(t.chrome)
-          .bg(statusColor),
-      ),
-    )
-}
-
 function find(node, id) {
   if (node?.id === id) return node
 
@@ -133,6 +145,10 @@ export default class Tabs extends View {
     this.drag = null
     this.ignoreClickUntil = 0
     this.panels = JSON.parse(localStorage.getItem('panels') ?? '{}')
+    this.scroll = ScrollHandle.new()
+    this.selected = undefined
+    this.selectedIndex = -1
+    this.rowWidth = undefined
   }
 
   beginTabDrag(tab, event, cx) {
@@ -154,6 +170,9 @@ export default class Tabs extends View {
       active: false,
       target: null,
     }
+    // Re-render now: other controls (the plus) check this.drag for hover styling
+    // and must stop hovering before the drag passes its hold threshold.
+    cx.notify()
   }
 
   dragReady(drag, point) {
@@ -281,12 +300,35 @@ export default class Tabs extends View {
     const shown = space?.tabs ?? []
     const allPanes = panes()
     const activeCounts = shared('space.activeTabTerminalCounts') ?? {}
+    const active = shown.findIndex((tab) => tab.active)
+    const selected = shown[active]?.id
+    if (selected !== this.selected || active !== this.selectedIndex) {
+      this.selected = selected
+      this.selectedIndex = active
+      if (active >= 0) this.scroll.scroll_to_item(active)
+    }
+    // A full-screen program that paints its own background fills the sheet under
+    // the active tab: the tab takes that color too, so it reads as part of the sheet.
+    const onSheet = allPanes.filter((p) => p.tab === selected)
+    const sheetColor = (
+      onSheet.find((p) => p.zoomed) ??
+      (onSheet.length === 1 ? onSheet[0] : null)
+    )?.program_background
+    const sheetInk = sheetColor && inkOn(sheetColor)
+    const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78)
+    const foot = (side) =>
+      svg(`mods/toodope-tabs-active-dot/foot-${side}.svg`)
+        .size(9)
+        .absolute()
+        .bottom(0)
+        .text_color(sheetColor ?? t.background)
 
     const stop = (_e, cx) => cx.stop_propagation()
 
     const button = (id, label, action, dropLast = false) =>
       div()
         .id(id)
+        .relative()
         .size(28)
         .py(2)
         .flex_none()
@@ -295,12 +337,8 @@ export default class Tabs extends View {
         .justify_center()
         .rounded(6)
         .text_color(t.dim)
-        .hover((s) =>
-          s
-            .bg(t.accent)
-            .border(1)
-            .border_color(t.accent)
-            .text_color(t.accent_foreground),
+        .when(!(dropLast && this.drag), (el) =>
+          el.hover((s) => s.bg(t.hover).text_color(t.foreground)),
         )
         .on_mouse_down('left', stop)
         .on_mouse_move((event, cx) => {
@@ -328,46 +366,44 @@ export default class Tabs extends View {
           if (Date.now() < this.ignoreClickUntil) return
           action(event, cx)
         })
-        .when(
-          dropLast &&
-            this.drag?.active &&
-            this.drag.target?.id === shown.at(-1)?.id &&
-            this.drag.target.after,
-          (el) => el.border(1).border_color(t.accent),
+        .when(dropLast && this.drag?.active, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top(1)
+              .left(1)
+              .right(1)
+              .bottom(1)
+              .rounded(5)
+              .border(1)
+              .border_color(t.accent),
+          ),
         )
         .child(label)
 
-    const item = (c) => {
-      const program = lead(allPanes, c.id)?.program
+    const item = (c, i) => {
+      const leadPane = lead(allPanes, c.id)
+      const program = leadPane?.program
 
-      const name = /^tb\d+$/.test(c.name)
-        ? (program?.name ?? 'Terminal')
-        : c.name
+      const name = label(c, leadPane)
+      const programSheet = c.active && sheetColor
+      const ink = c.active ? (sheetInk ?? t.foreground) : t.muted
 
-      return h_flex()
+      const tab = h_flex()
         .id(`tab-${c.id}`)
         .relative()
-        .h(32)
-        .py(2)
-        .px(10)
+        .h(TAB_HEIGHT)
+        .px(13)
         .gap(7)
-        .rounded(7)
+        .rounded_t(9)
         .items_center()
         .flex_none()
-        .text_size(12.8)
-        .border(1)
-        .border_color(c.active ? t.accent : t.chrome)
-        .bg(c.active ? t.selected : t.chrome)
-        .text_color(c.active ? t.foreground : t.muted)
-        .when(!c.active && !this.drag?.active, (el) =>
-          el.hover((s) =>
-            s
-              .bg(t.input)
-              .border(1)
-              .border_color(t.accent)
-              .text_color(t.foreground),
-          ),
+        .text_size(12.5)
+        .when(c.active, (el) => el.bg(sheetColor ?? t.background).font_medium())
+        .when(!programSheet && !this.drag?.active, (el) =>
+          el.hover((s) => s.bg(t.hover)),
         )
+        .text_color(ink)
         .when(this.drag?.active && this.drag.id === c.id, (el) =>
           el.opacity(0.35),
         )
@@ -387,6 +423,18 @@ export default class Tabs extends View {
             props: { tab: 'tab', target: { id: c.id, space: space.id } },
           })
         })
+        .when(Boolean(program?.icon), (el) =>
+          el.child(
+            div()
+              .flex_none()
+              .opacity(c.active ? 1 : 0.6)
+              .child(
+                program.tint
+                  ? svg(program.icon).size(14).text_color(ink)
+                  : image(program.icon).size(14),
+              ),
+          ),
+        )
         .when((activeCounts[c.id] ?? 0) > 0, (el) =>
           el.child(
             div()
@@ -400,18 +448,34 @@ export default class Tabs extends View {
               ),
           ),
         )
-        .child(programTile(t, program, c.status))
-        .child(
-          div()
-            .max_w(170)
-            .truncate()
-            .child(c.zoomed ? `${name} Z` : name),
+        .child(div().min_w(0).max_w(170).truncate().child(name))
+        .when(c.zoomed, (el) =>
+          el.child(
+            svg('mods/pane/unzoom.svg')
+              .size(12)
+              .flex_none()
+              .text_color(t.accent),
+          ),
+        )
+        .when(c.status === 'working', (el) =>
+          el.child(
+            svg('mods/workspace-chrome/spinner.svg')
+              .size(12)
+              .flex_none()
+              .text_color(t.working)
+              .spin(900),
+          ),
+        )
+        .when(c.status === 'blocked' || c.status === 'done', (el) =>
+          el.child(div().size(6).rounded(3).bg(t[c.status])),
         )
         .when(c.active, (el) =>
           el.child(
             div()
               .id(`close-${c.id}`)
-              .text_color(t.dim)
+              .flex_none()
+              .text_color(closeInk ?? t.dim)
+              .hover((s) => s.text_color(ink))
               .on_mouse_down('left', stop)
               .on_mouse_up('left', (_e, cx) => this.cancelTabDrag(cx))
               .on_click((_e, cx) => {
@@ -420,6 +484,19 @@ export default class Tabs extends View {
                 run('tab.close', { id: c.id })
               })
               .child(svg('mods/pane/close.svg').size(12)),
+          ),
+        )
+        .when(c.active, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top(1)
+              .left(1)
+              .right(1)
+              .bottom(1)
+              .rounded_t(8)
+              .border(1)
+              .border_color(t.accent),
           ),
         )
         .when(this.drag?.active && this.drag.target?.id === c.id, (el) =>
@@ -436,6 +513,23 @@ export default class Tabs extends View {
               .when(!this.drag.target.after, (line) => line.left(-4)),
           ),
         )
+
+      return h_flex()
+        .id(`tab-slot-${c.id}`)
+        .relative()
+        .h(TAB_HEIGHT)
+        .items_start()
+        .flex_none()
+        .when(c.active, (el) => el.px(9))
+        .when(i <= active, (el) =>
+          el.on_size_change((_size, cx) => {
+            this.scroll.scroll_to_item(active)
+            cx.notify()
+          }),
+        )
+        .child(tab)
+        .when(c.active, (el) => el.child(foot('left').left(0)))
+        .when(c.active, (el) => el.child(foot('right').right(0)))
     }
 
     const root = layout(),
@@ -468,26 +562,16 @@ export default class Tabs extends View {
       return h_flex()
         .id(`panel-${id}`)
         .relative()
-        .h(29)
-        .py(2)
-        .px(8)
-        .gap(5)
+        .h(28)
+        .px(9)
+        .gap(6)
         .flex_none()
         .items_center()
-        .rounded(6)
-        .text_size(12)
-        .bg(on ? t.selected : t.chrome)
+        .rounded(7)
+        .text_size(12.5)
+        .when(on, (el) => el.bg(t.selected))
         .text_color(on ? t.foreground : t.muted)
-        .when(on, (el) => el.border(1).border_color(t.accent))
-        .when(!on && !this.drag?.active, (el) =>
-          el.hover((s) =>
-            s
-              .bg(t.input)
-              .border(1)
-              .border_color(t.accent)
-              .text_color(t.foreground),
-          ),
-        )
+        .hover((s) => s.bg(t.hover))
         .on_mouse_down('left', stop)
         .on_mouse_up('left', (_e, cx) => this.cancelTabDrag(cx))
         .on_click(() => {
@@ -505,76 +589,141 @@ export default class Tabs extends View {
     return h_flex()
       .size_full()
       .min_w(0)
-      .px(10)
+      .h_full()
       .pl(lightsPadding)
-      .gap(3)
-      .items_center()
-      .bg(t.chrome)
-      .border_b(1)
-      .border_color(t.border)
+      .pr(12)
+      .items_end()
+      .on_size_change(({ width }, cx) => {
+        if (width === this.rowWidth) return
+        this.rowWidth = width
+        cx.notify()
+      })
       .on_mouse_move((event, cx) => this.movePointer(event, cx))
       .on_mouse_up('left', (_event, cx) => this.commitTabDrag(null, cx))
       .on_hover((hovered, cx) => {
         if (!hovered) this.cancelTabDrag(cx)
       })
-      .child(
-        h_flex()
-          .id('tab-scroll')
-          .flex_1()
-          .min_w(0)
-          .h_full()
-          .pl(4)
-          .items_center()
-          .gap(TAB_GAP)
-          .overflow_x_scrollbar()
-          .children(shown.map(item)),
-      )
-      .child(
-        button(
-          'tab-new',
-          '+',
-          () =>
-            openOverlay({
-              mod: 'toodope-new-menu',
-              kind: 'popup',
-              width: 250,
-              height: 512,
-            }),
-          true,
+      .when(Boolean(sidebar?.hidden), (el) =>
+        el.child(
+          h_flex()
+            .h(TAB_HEIGHT)
+            .flex_none()
+            .items_center()
+            .child(
+              button(
+                'restore-sidebar',
+                svg('mods/workspace-chrome/sidebar.svg').size(15),
+                () => {
+                  run('layout.show', { id: 'sidebar' })
+                  run('layout.hide', { id: 'sheet-left-margin' })
+                },
+              ),
+            ),
         ),
       )
-      .when(enabled.includes('agents'), (el) =>
-        el.child(panelButton('agents', 'Agents', null)),
+      .child(
+        div()
+          .relative()
+          .flex_initial()
+          .min_w(0)
+          .h_full()
+          .child(
+            h_flex()
+              .id('tab-scroll')
+              .h_full()
+              .min_w(0)
+              .items_end()
+              .pl(4)
+              .pr(4)
+              .overflow_x_scroll()
+              .track_scroll(this.scroll)
+              .on_size_change((_size, cx) => {
+                if (active >= 0) {
+                  this.scroll.scroll_to_item(active)
+                  cx.notify()
+                }
+              })
+              .children(shown.map(item)),
+          )
+          .when(shown.length > 0, (el) =>
+            el.child(
+              Scrollbar.horizontal('tab-scroll')
+                .viewport_from_layout()
+                .absolute()
+                .top(6)
+                .left(0)
+                .right(0)
+                .h(9),
+            ),
+          ),
       )
-      .when(w?.buttons, (el) =>
-        el
+      .child(
+        h_flex()
+          .h(TAB_HEIGHT)
+          .flex_none()
+          .items_center()
           .child(
             button(
-              'minimize',
-              w.platform === 'windows'
-                ? svg('mods/toodope-tabs-active-dot/win-min.svg').size(16)
-                : '−',
-              () => run('window.minimize'),
+              'tab-new',
+              svg('mods/workspace-chrome/plus.svg').size(15),
+              () =>
+                openOverlay({
+                  mod: 'toodope-new-menu',
+                  kind: 'popup',
+                  width: 250,
+                  height: 512,
+                }),
+              true,
             ),
+          ),
+      )
+      .child(div().flex_1())
+      .child(
+        h_flex()
+          .h(TAB_HEIGHT)
+          .flex_none()
+          .items_center()
+          .when(enabled.includes('agents'), (el) =>
+            el.child(panelButton('agents', 'Agents', null)),
           )
-          .child(
-            button(
-              'maximize',
-              w.platform === 'windows'
-                ? svg(
-                    `mods/toodope-tabs-active-dot/${w.maximized ? 'win-restore' : 'win-max'}.svg`,
-                  ).size(16)
-                : '□',
-              () => run('window.maximize'),
-            ),
-          )
-          .child(
-            button(
-              'close-window',
-              w.platform === 'windows'
-                ? svg('mods/toodope-tabs-active-dot/win-close.svg').size(16)
-                : svg('mods/pane/close.svg').size(13),
-              () => run('window.close'),
+          .when(w?.buttons, (el) =>
+            el.child(
+              h_flex()
+                .ml(16)
+                .gap(8)
+                .flex_none()
+                .items_center()
+                .child(
+                  button(
+                    'minimize',
+                    w.platform === 'windows'
+                      ? svg('mods/toodope-tabs-active-dot/win-min.svg').size(16)
+                      : '−',
+                    () => run('window.minimize'),
+                  ),
+                )
+                .child(
+                  button(
+                    'maximize',
+                    w.platform === 'windows'
+                      ? svg(
+                          `mods/toodope-tabs-active-dot/${w.maximized ? 'win-restore' : 'win-max'}.svg`,
+                        ).size(16)
+                      : '□',
+                    () => run('window.maximize'),
+                  ),
+                )
+                .child(
+                  button(
+                    'close-window',
+                    w.platform === 'windows'
+                      ? svg('mods/toodope-tabs-active-dot/win-close.svg').size(
+                          16,
+                        )
+                      : svg('mods/pane/close.svg').size(13),
+                    () => run('window.close'),
+                  ),
+                ),
             ),
           ),
       )

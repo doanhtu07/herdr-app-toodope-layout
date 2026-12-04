@@ -1,9 +1,9 @@
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. The second row shows active
-// processes and changed files; Git details are in its info tooltip. Click to
-// switch, right-click for its menu, drag to reorder.
+// processes and the total number of changed files across the unique projects in
+// its panes. Click to switch, right-click for its menu, drag to reorder.
 
-import { View, div, image, svg } from 'gpui-kit'
+import { View, div, svg } from 'gpui-kit'
 import { v_flex, h_flex } from 'gpui-base'
 import {
   spaces,
@@ -14,14 +14,13 @@ import {
   openOverlay,
   exec,
   hc,
-  home,
-  notify,
   theme,
   shared,
   setShared,
   watchFolder,
   window,
   layout,
+  layoutOptions,
   props,
 } from 'herdr'
 
@@ -55,23 +54,26 @@ const rowHeight = ({ tree }) => (tree ? 40 : 44)
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)])
 const base = (path) => path.replace(/\/+$/, '').split('/').pop()
 
-const isWindowsPath = (path) => /^[a-z]:[\\/]/i.test(path) || /^\\\\/.test(path)
-const powershellQuote = (value) => `'${String(value).replace(/'/g, "''")}'`
+// Every pane's live folder in a space, once each, so two panes in the same
+// project do not count its changes twice. The project itself is the Git working
+// tree root when there is one, so subfolders and linked worktrees behave right.
+const panePlaces = (s, ps) => {
+  const tabs = new Set((s.tabs ?? []).map((tab) => tab.id))
+  const seen = new Set()
+  const out = []
 
-async function launchCode(args, options) {
-  if (!isWindowsPath(home())) return exec('code', args, options)
+  for (const pane of ps) {
+    if (!tabs.has(pane.tab) || !pane.cwd) continue
+    const key = JSON.stringify([s.machine ?? null, pane.cwd])
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(key)
+  }
 
-  const command = `& 'code' ${args.map(powershellQuote).join(' ')}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`
-
-  return exec(
-    'powershell.exe',
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-    options,
-  )
+  return out
 }
 
-const isHome = (path) =>
-  path?.replace(/\/+$/, '') === home().replace(/\/+$/, '')
+const projectOf = (key, git) => git?.top ?? key
 
 // Where a drag would put its space: the same rule the tab bar uses, so the
 // drop line and the move agree on which side of the middle the pointer is on.
@@ -132,26 +134,13 @@ function readHistory() {
   }
 }
 
-function metadataHint(active, g) {
-  const parts = [`${active} active terminal${active === 1 ? '' : 's'}`]
-  if (!g) return parts.join(' · ')
-
-  parts.push(`${g.changed} changed file${g.changed === 1 ? '' : 's'}`)
-  parts.push(`Repo: ${g.name}`)
-  parts.push(`Branch: ${g.branch ?? 'detached'}`)
-
-  if (g.ahead) parts.push(`${g.ahead} ahead`)
-  if (g.behind) parts.push(`${g.behind} behind`)
-
-  return parts.join(' · ')
-}
-
 // Changes made outside Herdr (an editor's save, a commit in another app): look
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
+// Letters sit on top, so they use the strong color; color dots use the theme.
 const MARK = {
   ansi6: '#22a99a',
   ansi3: '#e3814f',
@@ -160,6 +149,19 @@ const MARK = {
   ansi2: '#3fae6a',
   ansi1: '#d9649a',
 }
+
+const DEFAULT_COLOR = 'ansi6'
+const lettersOn = () => layoutOptions().space_marks === 'letter'
+const themeFill = (t, color) =>
+  typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)
+    ? color
+    : (t[color ?? DEFAULT_COLOR] ?? t[DEFAULT_COLOR])
+const markFill = (t, color) =>
+  lettersOn() ? (MARK[color] ?? t[color ?? DEFAULT_COLOR]) : themeFill(t, color)
+
+// Keep the whole leading emoji in the avatar (same rule in spaces and picker).
+const EMOJI =
+  /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u
 
 // A space speaks up only when something in it needs you.
 export function glyph(status) {
@@ -308,12 +310,13 @@ export default class Spaces extends View {
   due(now, sp, ps) {
     // Moved there: what it knew of that place may be old.
     const at = {}
-    for (const s of sp) at[s.id] = where(s, ps)
+    for (const s of sp) at[s.id] = panePlaces(s, ps)
 
-    const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]))
+    const keys = new Set(Object.values(at).flat())
     const due = new Set([...keys].filter((k) => !(k in this.git)))
-    for (const [id, k] of Object.entries(at))
-      if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k)
+    for (const [id, places] of Object.entries(at))
+      if (this.at[id] && JSON.stringify(this.at[id]) !== JSON.stringify(places))
+        for (const k of places) if (keys.has(k)) due.add(k)
 
     this.at = at
     const spaceOf = {}
@@ -325,7 +328,8 @@ export default class Spaces extends View {
       busy[p.pane] =
         p.status === 'working' || !(p.program?.shell || p.program?.agent)
       if (this.busy[p.pane] && !busy[p.pane])
-        this.sameRepo(at[spaceOf[p.tab].id], keys).forEach((k) => due.add(k))
+        for (const key of at[spaceOf[p.tab].id] ?? [])
+          this.sameRepo(key, keys).forEach((k) => due.add(k))
     }
     this.busy = busy
     for (const m of machines()) {
@@ -512,6 +516,7 @@ export default class Spaces extends View {
         behind: 0,
         changed,
         repo: JSON.stringify([on, repo]),
+        top: top.stdout.trim(),
         linked: repo !== `${top.stdout.trim()}/.git`,
       }
       for (const line of r.stdout.split('\n')) {
@@ -562,69 +567,6 @@ export default class Spaces extends View {
     })
   }
 
-  openProject(w, cx) {
-    const cwd = place(w, panes())
-    if (!cwd || w.name === '~' || isHome(cwd)) return
-    // Opening a project counts as using its space, even without switching there.
-    if (this.touchRecent(w.id)) {
-      this.saveHistory()
-      cx.notify()
-    }
-    cx.spawn(async () => {
-      try {
-        let args = ['--new-window']
-        let options = { cwd }
-
-        if (w.machine) {
-          const r = await hc(['machine', 'ls', '--json'])
-          if (r.code !== 0)
-            throw new Error(r.stderr || r.stdout || 'Could not list machines.')
-
-          const machine = (JSON.parse(r.stdout).machines ?? []).find(
-            (m) => m.name === w.machine,
-          )
-          if (!machine?.target)
-            throw new Error(
-              `No SSH target is configured for machine ${w.machine}.`,
-            )
-          if (machine.via)
-            throw new Error(
-              'This machine uses a Herdr via connection; configure an equivalent SSH host for VS Code Remote-SSH.',
-            )
-
-          args.push('--remote', `ssh-remote+${machine.target}`, cwd)
-          options = { cwd: home() }
-        } else {
-          args.push(cwd)
-        }
-
-        const result = await launchCode(args, options)
-        if (result.code !== 0) {
-          notify({
-            title: "Couldn't open project in VS Code",
-            body:
-              result.stderr ||
-              result.stdout ||
-              `VS Code exited with code ${result.code}.`,
-            level: 'error',
-          })
-        }
-      } catch (error) {
-        notify({
-          title: "Couldn't open project in VS Code",
-          body: String(error.message ?? error),
-          level: 'error',
-        })
-      }
-    })
-  }
-
-  copyPath(cwd, cx) {
-    if (!cwd) return
-    cx.write_to_clipboard(cwd)
-    notify({ title: 'Copied absolute path', body: cwd, level: 'success' })
-  }
-
   orderingDue(now) {
     return (
       this.ordering &&
@@ -633,6 +575,23 @@ export default class Spaces extends View {
         machines().some((m) => m.name === name && m.layout === 'ready'),
       )
     )
+  }
+
+  // Total changed files across the space's panes, counting each project once.
+  changedIn(s, ps) {
+    const seen = new Set()
+    let total = 0
+    let known = false
+    for (const key of panePlaces(s, ps)) {
+      const g = this.git[key]
+      if (!g) continue
+      known = true
+      const project = projectOf(key, g)
+      if (seen.has(project)) continue
+      seen.add(project)
+      total += g.changed
+    }
+    return known ? total : null
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.
@@ -651,6 +610,7 @@ export default class Spaces extends View {
       w,
       i,
       g: this.git[where(w, ps)] ?? null,
+      changed: this.changedIn(w, ps),
       active: activeCounts.get(w.id) ?? 0,
       agentCount: agentCounts.get(w.id) ?? 0,
     }))
@@ -988,13 +948,13 @@ export default class Spaces extends View {
     cx?.notify()
   }
 
-  row({ w, g, tree, active, agentCount }, t) {
+  row({ w, tree, active, agentCount, changed }, t) {
     const on = w.active
-    const cwd = place(w, panes())
-    const project = Boolean(cwd) && w.name !== '~' && !isHome(cwd)
     const colors = shared('space.colors') ?? {}
-    const color = colors[w.id] ?? 'ansi6'
-    const fill = color.startsWith('#') ? color : (MARK[color] ?? t[color])
+    const color = colors[w.id] ?? DEFAULT_COLOR
+    const fill = markFill(t, color)
+    const letters = lettersOn()
+    const emoji = EMOJI.exec(w.name)?.[0]
 
     return v_flex()
       .relative()
@@ -1063,7 +1023,7 @@ export default class Spaces extends View {
                       .text_color(t.dim),
                   ),
               )
-              .when(!tree, (el) =>
+              .when(!tree && letters, (el) =>
                 el.child(
                   h_flex()
                     .size(18)
@@ -1075,7 +1035,22 @@ export default class Spaces extends View {
                     .text_size(10.5)
                     .font_bold()
                     .text_color('#ffffff')
-                    .child([...w.name][0]?.toUpperCase() ?? '?'),
+                    .child(emoji ?? [...w.name][0]?.toUpperCase() ?? '?'),
+                ),
+              )
+              .when(!tree && !letters, (el) =>
+                el.child(
+                  h_flex()
+                    .size(18)
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .when(Boolean(emoji), (el) =>
+                      el.child(div().text_size(13).child(emoji)),
+                    )
+                    .when(!emoji, (el) =>
+                      el.child(div().size(9).rounded(3).bg(fill)),
+                    ),
                 ),
               )
               .child(
@@ -1085,7 +1060,11 @@ export default class Spaces extends View {
                   .max_w(220)
                   .truncate()
                   .text_color(t.foreground)
-                  .child(w.name),
+                  .child(
+                    emoji && !tree
+                      ? w.name.slice(emoji.length).trimStart()
+                      : w.name,
+                  ),
               ),
           )
 
@@ -1126,7 +1105,7 @@ export default class Spaces extends View {
                     .child(String(agentCount)),
                 ),
               )
-              .when(g?.changed > 0, (el) =>
+              .when(changed > 0, (el) =>
                 el.child(
                   h_flex()
                     .flex_none()
@@ -1134,95 +1113,20 @@ export default class Spaces extends View {
                     .items_center()
                     .text_color(t.ansi3)
                     .tooltip(
-                      `${g.changed} changed file${g.changed === 1 ? '' : 's'}`,
+                      `${changed} changed file${changed === 1 ? '' : 's'} across this space's projects`,
                     )
                     .child(svg('mods/workspace-chrome/file-text.svg').size(12))
-                    .child(String(g.changed)),
-                ),
-              )
-              .child(div().flex_1())
-              .when(Boolean(cwd), (el) =>
-                el.child(
-                  div()
-                    .id(`space-copy-path-${w.id}`)
-                    .size(17)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(5)
-                    .cursor_pointer()
-                    .text_color(t.dim)
-                    .hover((s) =>
-                      s
-                        .bg(t.input)
-                        .border(1)
-                        .border_color(t.accent)
-                        .text_color(t.foreground),
-                    )
-                    .tooltip('Copy absolute path')
-                    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-                    .on_click((_e, cx) => {
-                      cx.stop_propagation()
-                      this.copyPath(cwd, cx)
-                    })
-                    .child(svg('mods/toodope-spaces/copy.svg').size(13)),
-                ),
-              )
-              .when(project, (el) =>
-                el.child(
-                  div()
-                    .id(`space-open-vscode-${w.id}`)
-                    .size(17)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(5)
-                    .cursor_pointer()
-                    .text_color(t.dim)
-                    .hover((s) =>
-                      s
-                        .bg(t.input)
-                        .border(1)
-                        .border_color(t.accent)
-                        .text_color(t.foreground),
-                    )
-                    .tooltip('Open project in VS Code')
-                    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-                    .on_click((_e, cx) => {
-                      cx.stop_propagation()
-                      this.openProject(w, cx)
-                    })
-                    .child(image('mods/toodope-spaces/vscode.svg').size(13)),
-                ),
-              )
-              .when(Boolean(g), (el) =>
-                el.child(
-                  div()
-                    .size(17)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(5)
-                    .text_color(t.dim)
-                    .hover((s) =>
-                      s
-                        .bg(t.input)
-                        .border(1)
-                        .border_color(t.accent)
-                        .text_color(t.foreground),
-                    )
-                    .tooltip(metadataHint(active, g))
-                    .child(svg('mods/toodope-spaces/info.svg').size(13)),
+                    .child(String(changed)),
                 ),
               ),
           ),
       )
   }
 
-  compact({ w, i }, t) {
+  compact({ w }, t) {
+    const color = (shared('space.colors') ?? {})[w.id] ?? DEFAULT_COLOR
+    const fill = markFill(t, color)
+    const emoji = EMOJI.exec(w.name)?.[0]
     return h_flex()
       .id(`space-${w.id}`)
       .h(26)
@@ -1243,10 +1147,28 @@ export default class Spaces extends View {
         ),
       )
       .on_click(() => run('space.select', { id: w.id }))
+      .on_mouse_down('right', () => this.menu(w))
+      .tooltip(w.name)
       .child(
-        div()
-          .text_color(w.active ? t.foreground : t.muted)
-          .child(String(i + 1)),
+        lettersOn()
+          ? h_flex()
+              .size(18)
+              .flex_none()
+              .rounded(5)
+              .bg(fill)
+              .items_center()
+              .justify_center()
+              .text_size(10.5)
+              .font_bold()
+              .text_color('#ffffff')
+              .child(emoji ?? [...w.name][0]?.toUpperCase() ?? '?')
+          : emoji
+            ? div().text_size(14).child(emoji)
+            : div()
+                .size(12)
+                .rounded(4)
+                .bg(fill)
+                .opacity(w.active ? 1 : 0.75),
       )
       .child(div().text_color(tone(t, w.status)).child(glyph(w.status)))
   }
@@ -1303,10 +1225,12 @@ export default class Spaces extends View {
     }
 
     const changeCounts = {}
+    const placeKeys = new Set()
     for (const s of sp) {
-      const key = where(s, ps)
-      if (Object.prototype.hasOwnProperty.call(this.git, key))
-        changeCounts[s.id] = this.git[key]?.changed ?? null
+      const keys = panePlaces(s, ps)
+      for (const key of keys) placeKeys.add(key)
+      const count = this.changedIn(s, ps)
+      if (count !== null) changeCounts[s.id] = count
     }
 
     if (
@@ -1314,6 +1238,25 @@ export default class Spaces extends View {
       JSON.stringify(changeCounts)
     )
       setShared('space.changeCounts', changeCounts)
+
+    // The status footer shows Git details for the pane being used, so share
+    // what each pane's place knows without making that mod run git again.
+    const gitInfo = {}
+    for (const key of placeKeys) {
+      const g = this.git[key]
+      if (!g) continue
+      gitInfo[key] = {
+        branch: g.branch,
+        changed: g.changed,
+        repo: g.repo,
+        name: g.name,
+        top: g.top,
+      }
+    }
+    if (
+      JSON.stringify(shared('space.gitInfo') ?? {}) !== JSON.stringify(gitInfo)
+    )
+      setShared('space.gitInfo', gitInfo)
 
     const ids = new Set(sp.map((p) => p.id))
     const kept = Object.fromEntries(

@@ -10,14 +10,12 @@ TooDope layout for Herdr App.
   - Back/Forward navigation and a recent-spaces picker (clock
     button or Cmd+Shift+J on macOS; Ctrl+Shift+J on Windows/Linux)
   - Active-terminal count for space
-  - File-change count for space
-  - Copy absolute path button for space
-  - Open in VS Code button for space (also marks it the most recent space)
-  - A space info tooltip
+  - File-change count for space, summed across the unique projects in its panes
 - **Agents panel:** open Agents from the top bar alongside Files and Changes. The panel retains Herdr's status, grouping, sorting, pinning, and sub-agent controls.
 - **Tabs:** an active-terminal indicator and Files, Changes, and Agents panel controls.
-- **Pane header:** a button that copies the pane's full context.
-- **Bottom bar:** active-space path and VS Code actions, plus machine-wide active-terminal count, branch, and file changes. Click the active-terminal count to see active terminals grouped by space.
+- **Pane header:** a green dot marks panes with a foreground process, and a button copies the pane's full context.
+- **Bottom bar:** chosen-pane copy-path and VS Code actions, plus machine-wide active-terminal count and the chosen pane's branch and changed-file count. Click the active-terminal count to see active terminals grouped by space.
+- **Command palette:** Copy path and Open in VS Code commands act on the chosen pane, matching the bottom bar.
 
 ## Development
 
