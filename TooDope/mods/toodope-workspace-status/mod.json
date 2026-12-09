@@ -7,6 +7,42 @@
   },
   "palette": [
     {
+      "title": "Navigate back",
+      "command": "toodope-workspace-status.navigate-back",
+      "group": "TooDope",
+      "words": "pane previous focus history"
+    },
+    {
+      "title": "Navigate forward",
+      "command": "toodope-workspace-status.navigate-forward",
+      "group": "TooDope",
+      "words": "pane next focus history"
+    },
+    {
+      "title": "Recent spaces",
+      "command": "toodope-workspace-status.recent-spaces",
+      "group": "TooDope",
+      "words": "history clock switch space picker"
+    },
+    {
+      "title": "Open tabs panel",
+      "command": "toodope-workspace-status.open-tabs",
+      "group": "TooDope",
+      "words": "vertical tabs column list right side"
+    },
+    {
+      "title": "Open agents panel",
+      "command": "toodope-workspace-status.open-agents",
+      "group": "TooDope",
+      "words": "agents column right side"
+    },
+    {
+      "title": "Active terminals",
+      "command": "toodope-workspace-status.active-terminals",
+      "group": "TooDope",
+      "words": "running processes switch picker"
+    },
+    {
       "title": "Copy path",
       "command": "toodope-workspace-status.copy-path",
       "group": "TooDope",

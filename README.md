@@ -7,15 +7,15 @@ TooDope layout for Herdr App.
 ## Features
 
 - **Spaces sidebar:** a full-height Spaces list with navigation and workspace actions.
-  - Back/Forward navigation and a recent-spaces picker (clock
-    button or Cmd+Shift+J on macOS; Ctrl+Shift+J on Windows/Linux)
+  - Back/Forward buttons and Navigate back/forward commands revisit the panes you focused, across spaces and tabs
+  - A recent-spaces picker from the clock button or the Recent spaces command
   - Active-terminal count for space
   - File-change count for space, summed across the unique projects in its panes
 - **Agents panel:** open Agents from the top bar alongside Files and Changes. The panel retains Herdr's status, grouping, sorting, pinning, and sub-agent controls.
 - **Tabs:** an active-terminal indicator and Files, Changes, and Agents panel controls.
 - **Pane header:** a green dot marks panes with a foreground process, and a button copies the pane's full context.
 - **Bottom bar:** chosen-pane copy-path and VS Code actions, plus machine-wide active-terminal count and the chosen pane's branch and changed-file count. Click the active-terminal count to see active terminals grouped by space.
-- **Command palette:** Copy path and Open in VS Code commands act on the chosen pane, matching the bottom bar.
+- **Command palette:** Navigate back, Navigate forward, Recent spaces, Copy path, and Open in VS Code commands; the pane actions act on the focused-pane history or the chosen pane.
 
 ## Development
 
@@ -50,11 +50,12 @@ python3 scripts/install.py --config "/path/to/herdr-app"
 ```
 
 It replaces `layouts/TooDope.json` and the package's `mods/toodope-*` folders,
-and removes the retired `toodope-sidebar-tabs` mod. It also adds a recent-spaces shortcut scoped to the TooDope layout in
-`keys.json` if that key is available: Cmd+Shift+J on macOS, Ctrl+Shift+J on
-Windows/Linux. Existing key bindings are preserved; a conflict is reported
-without being overwritten. It does not touch other layouts, mods, settings, or
-Herdr-managed layout click state. After installation, select it with:
+and removes the retired `toodope-sidebar-tabs` mod. It adds the New space
+command to Cmd+N (Ctrl+N) in `keys.json`, scoped to the TooDope layout, when
+that key is available; a conflict is reported without being overwritten. It
+removes the recent-spaces key older versions added, because recent spaces is a
+command now. It does not touch other layouts, mods, settings, or Herdr-managed
+layout click state. After installation, select it with:
 
 ```sh
 herdr-app do layout.switch --name TooDope
@@ -71,7 +72,7 @@ python3 scripts/uninstall.py
 Use `--config "/path/to/herdr-app"` to select a config folder explicitly. The
 uninstaller removes TooDope's layout and packaged mods, plus the retired
 sidebar-tabs mod. It removes only bindings whose actions still point to TooDope
-recent-space or new-space commands; unrelated or subsequently changed bindings,
+recent-spaces or new-space actions; unrelated or subsequently changed bindings,
 other layouts, settings, and Herdr-managed state are preserved.
 If TooDope is currently open, switch to another installed layout in Herdr before
 restarting the app.

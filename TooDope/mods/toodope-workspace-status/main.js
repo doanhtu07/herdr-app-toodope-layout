@@ -18,9 +18,12 @@ import {
   home,
   notify,
   layout,
+  focused,
 } from 'herdr'
 
 const HISTORY_KEY = 'space.navigation'
+const PANE_HISTORY_KEY = 'pane.navigation'
+const HISTORY_LIMIT = 40
 
 function find(node, id) {
   if (node?.id === id) return node
@@ -30,6 +33,56 @@ function find(node, id) {
     if (found) return found
   }
 
+  return null
+}
+
+// Both histories are a list of visited ids and where the person is in it; walking
+// back and forward moves the pointer, and going somewhere new drops the rest.
+function readHistory(key) {
+  try {
+    const remembered = shared(key)
+    const stored =
+      remembered && typeof remembered === 'object'
+        ? remembered
+        : JSON.parse(localStorage.getItem(key) ?? 'null')
+
+    const entries = Array.isArray(stored?.entries)
+      ? stored.entries.filter((id) => typeof id === 'string')
+      : []
+
+    const requested = Number.isInteger(stored?.index)
+      ? stored.index
+      : entries.length - 1
+
+    return {
+      entries,
+      index: entries.length
+        ? Math.max(0, Math.min(requested, entries.length - 1))
+        : -1,
+    }
+  } catch {
+    return { entries: [], index: -1 }
+  }
+}
+
+function visit(history, id) {
+  if (!id || history.entries[history.index] === id) return null
+
+  const entries = history.entries.slice(0, history.index + 1)
+  entries.push(id)
+  if (entries.length > HISTORY_LIMIT)
+    entries.splice(0, entries.length - HISTORY_LIMIT)
+
+  return { entries, index: entries.length - 1 }
+}
+
+function historyTarget(history, ids, delta) {
+  for (
+    let index = history.index + delta;
+    index >= 0 && index < history.entries.length;
+    index += delta
+  )
+    if (ids.has(history.entries[index])) return index
   return null
 }
 
@@ -148,24 +201,73 @@ function activeTerminalCounts(
 }
 
 export default class WorkspaceStatus extends View {
-  // The status view stays mounted when the sidebar is hidden, so the
-  // recent-spaces shortcut remains available in that state.
+  // The status view stays mounted when the sidebar is hidden, so pane
+  // navigation and the recent-spaces picker remain available in that state.
   init(_props, cx) {
     this.foregroundActive = {}
     this.foregroundRefreshing = false
     this.claimed = new Set() // new spaces this mod has already placed
+
+    this.spaceHistory = readHistory(HISTORY_KEY)
+    this.paneHistory = readHistory(PANE_HISTORY_KEY)
+    setShared(HISTORY_KEY, this.spaceHistory)
+    setShared(PANE_HISTORY_KEY, this.paneHistory)
+    this.trackHistory()
+
     this.refreshForeground(cx)
     cx.timer.every(5000, (cx) => this.refreshForeground(cx))
+    cx.timer.every(250, (cx) => {
+      if (this.trackHistory()) cx.notify()
+    })
 
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand()
-        if (command === 'recent') this.openHistory()
+        if (command === 'navigate-back') this.navigatePane(-1, cx)
+        else if (command === 'navigate-forward') this.navigatePane(1, cx)
+        else if (command === 'recent-spaces' || command === 'recent')
+          this.openHistory()
+        else if (command === 'open-tabs') this.openPanel('tab-list')
+        else if (command === 'open-agents') this.openPanel('agents')
+        else if (command === 'active-terminals') this.openActiveTerminals()
         else if (command === 'new-space') this.newSpace(cx)
         else if (command === 'copy-path') this.copyChosenPath(cx)
         else if (command === 'open-vscode') this.openChosenProject(cx)
       }
     })
+  }
+
+  // Remember where the person is: the shown space feeds the recent-spaces
+  // picker, and the focused pane feeds Back and Forward. Runs off the sidebar,
+  // so both keep working while it is folded or hidden.
+  trackHistory() {
+    const space = spaces().find((s) => s.active)?.id
+    const pane = focused()?.pane ?? null
+    const nextSpace = visit(this.spaceHistory, space)
+    const nextPane = visit(this.paneHistory, pane)
+
+    if (nextSpace) {
+      this.spaceHistory = nextSpace
+      setShared(HISTORY_KEY, nextSpace)
+    }
+    if (nextPane) {
+      this.paneHistory = nextPane
+      setShared(PANE_HISTORY_KEY, nextPane)
+    }
+    return Boolean(nextSpace || nextPane)
+  }
+
+  // Back and Forward walk the panes the person focused, across spaces and tabs,
+  // and focus the pane they land on.
+  navigatePane(delta, cx) {
+    const ids = new Set(panes().map((pane) => pane.pane))
+    const index = historyTarget(this.paneHistory, ids, delta)
+    if (index === null) return
+
+    this.paneHistory = { ...this.paneHistory, index }
+    setShared(PANE_HISTORY_KEY, this.paneHistory)
+    run('pane.focus', { pane: this.paneHistory.entries[index] })
+    cx?.notify()
   }
 
   // Herdr appends a new space; put this one right after the space it was made
@@ -267,16 +369,7 @@ export default class WorkspaceStatus extends View {
   }
 
   openHistory() {
-    const stored = shared(HISTORY_KEY)
-    const entries = Array.isArray(stored?.entries)
-      ? stored.entries.filter((id) => typeof id === 'string')
-      : []
-    const recent =
-      Array.isArray(stored?.recent) && stored.recent.length
-        ? stored.recent.filter((id) => typeof id === 'string')
-        : entries.slice().reverse()
-
-    const ids = recent
+    const ids = [...new Set(this.spaceHistory.entries.slice().reverse())]
       .filter((id) => spaces().some((space) => space.id === id))
       .slice(0, 10)
 
@@ -290,6 +383,14 @@ export default class WorkspaceStatus extends View {
       ),
       props: { spaceIds: ids },
     })
+  }
+
+  // The palette's Open tabs/agents commands show that view in the right column.
+  openPanel(child) {
+    if (!find(layout(), child)) return
+
+    run('layout.select', { stack: 'panel-body', child })
+    run('layout.show', { id: 'panel' })
   }
 
   // The footer's agent count mirrors the tab bar's Agents control: it opens the

@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 from install import (
-    LEGACY_SHORTCUT_ACTION,
+    LEGACY_RECENT_SPACES_ACTION,
     NEW_SPACE_ACTION,
+    RECENT_SPACES_ACTION,
     RETIRED_MODS,
-    SHORTCUT_ACTION,
     SHORTCUT_SECTION,
     find_config,
     read_keys,
@@ -37,8 +37,8 @@ def remove_keybindings(config: Path) -> int:
             )
 
     actions = {
-        SHORTCUT_ACTION,
-        LEGACY_SHORTCUT_ACTION,
+        RECENT_SPACES_ACTION,
+        LEGACY_RECENT_SPACES_ACTION,
         NEW_SPACE_ACTION,
     }
     removed = 0

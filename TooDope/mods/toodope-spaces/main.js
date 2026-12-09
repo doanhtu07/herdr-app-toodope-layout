@@ -24,8 +24,6 @@ import {
   props,
 } from 'herdr'
 
-const HISTORY_KEY = 'space.navigation'
-const HISTORY_LIMIT = 40
 const SPACE_DRAG_DELAY = 200
 const SPACE_DRAG_DISTANCE = 6
 
@@ -103,37 +101,6 @@ function contains(bounds, point) {
   )
 }
 
-function readHistory() {
-  try {
-    const sharedHistory = shared(HISTORY_KEY)
-    const stored =
-      sharedHistory && typeof sharedHistory === 'object'
-        ? sharedHistory
-        : JSON.parse(localStorage.getItem(HISTORY_KEY) ?? 'null')
-
-    const entries = Array.isArray(stored?.entries)
-      ? stored.entries.filter((id) => typeof id === 'string')
-      : []
-
-    const requestedIndex = Number.isInteger(stored?.index)
-      ? stored.index
-      : entries.length - 1
-
-    const index = entries.length
-      ? Math.max(0, Math.min(requestedIndex, entries.length - 1))
-      : -1
-
-    const recent =
-      Array.isArray(stored?.recent) && stored.recent.length
-        ? stored.recent.filter((id) => typeof id === 'string')
-        : entries.slice().reverse()
-
-    return { entries, index, recent: [...new Set(recent)].slice(0, 20) }
-  } catch {
-    return { entries: [], index: -1, recent: [] }
-  }
-}
-
 // Changes made outside Herdr (an editor's save, a commit in another app): look
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000
@@ -190,14 +157,6 @@ export default class Spaces extends View {
     this.born = {}
     this.drag = null
 
-    this.history = readHistory()
-    // Share navigation with the status bar, which stays visible when this
-    // sidebar mod is hidden. The localStorage fallback above imports old data.
-    setShared(HISTORY_KEY, this.history)
-    const active = spaces().find((s) => s.active)?.id
-    if (!this.recordActive(active) && this.touchRecent(active))
-      this.saveHistory()
-
     this.machines = []
     this.reconnecting = JSON.parse(
       localStorage.getItem('machines.reconnecting') ?? '{}',
@@ -217,91 +176,13 @@ export default class Spaces extends View {
   checkNew(cx) {
     const now = Date.now()
     const sp = spaces()
-    const historyChanged = this.recordActive(sp.find((s) => s.active)?.id)
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now
 
     const due = this.due(now, sp, panes())
     if (due.size) this.refreshGit(due, cx)
 
-    if (
-      historyChanged ||
-      sp.some((s) => !this.shown.has(s.id)) ||
-      this.orderingDue(now)
-    )
+    if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now))
       cx.notify()
-  }
-
-  saveHistory() {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(this.history))
-    setShared(HISTORY_KEY, this.history)
-  }
-
-  recordActive(id) {
-    if (!id) return false
-    if (this.history.entries[this.history.index] === id) return false
-
-    const entries = this.history.entries.slice(0, this.history.index + 1)
-    entries.push(id)
-    if (entries.length > HISTORY_LIMIT)
-      entries.splice(0, entries.length - HISTORY_LIMIT)
-
-    this.touchRecent(id)
-    this.history = {
-      entries,
-      index: entries.length - 1,
-      recent: this.history.recent,
-    }
-    this.saveHistory()
-    return true
-  }
-
-  touchRecent(id) {
-    if (!id) return false
-    const recent = [id, ...this.history.recent.filter((space) => space !== id)]
-    const next = recent.slice(0, 20)
-    if (JSON.stringify(next) === JSON.stringify(this.history.recent))
-      return false
-    this.history.recent = next
-    return true
-  }
-
-  historyTarget(delta) {
-    const ids = new Set(spaces().map((s) => s.id))
-    for (
-      let index = this.history.index + delta;
-      index >= 0 && index < this.history.entries.length;
-      index += delta
-    )
-      if (ids.has(this.history.entries[index])) return index
-    return null
-  }
-
-  moveHistory(delta, cx) {
-    const index = this.historyTarget(delta)
-    if (index === null) return
-
-    this.history.index = index
-    const id = this.history.entries[index]
-    this.touchRecent(id)
-    this.saveHistory()
-    run('space.select', { id })
-    cx.notify()
-  }
-
-  openHistory() {
-    const ids = this.history.recent
-      .filter((id) => spaces().some((s) => s.id === id))
-      .slice(0, 10)
-    openOverlay({
-      mod: 'toodope-space-history',
-      kind: 'dialog',
-      width: 480,
-      height: Math.min(
-        620,
-        Math.max(220, 160 + Math.min(ids.length * 53, 420)),
-      ),
-      props: { spaceIds: ids },
-    })
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -1297,24 +1178,6 @@ export default class Spaces extends View {
               .gap(collapsed ? 0 : 2)
               .items_center()
               .children([
-                ...(!collapsed
-                  ? [
-                      navButton(
-                        'space-history-back',
-                        'mods/workspace-chrome/chevron-left.svg',
-                        'Back to previous space',
-                        this.historyTarget(-1) !== null,
-                        (cx) => this.moveHistory(-1, cx),
-                      ),
-                      navButton(
-                        'space-history-forward',
-                        'mods/workspace-chrome/chevron-right.svg',
-                        'Forward to next space',
-                        this.historyTarget(1) !== null,
-                        (cx) => this.moveHistory(1, cx),
-                      ),
-                    ]
-                  : []),
                 compactMac
                   ? navButton(
                       'sidebar-expand',
@@ -1327,8 +1190,8 @@ export default class Spaces extends View {
                       'space-history-open',
                       'mods/workspace-chrome/clock.svg',
                       'Recent spaces',
-                      this.history.entries.length > 0,
-                      () => this.openHistory(),
+                      true,
+                      () => run('toodope-workspace-status.recent-spaces'),
                     ),
                 div()
                   .id('space-new')

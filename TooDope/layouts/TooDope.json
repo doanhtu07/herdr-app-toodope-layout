@@ -306,6 +306,16 @@
                       "type": "stack",
                       "children": [
                         {
+                          "id": "tab-list",
+                          "type": "block",
+                          "content": {
+                            "mod": "toodope-vertical-tabs",
+                            "props": {
+                              "panel": true
+                            }
+                          }
+                        },
+                        {
                           "id": "agents",
                           "type": "block",
                           "content": {

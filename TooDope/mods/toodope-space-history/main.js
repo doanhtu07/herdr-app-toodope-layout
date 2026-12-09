@@ -24,7 +24,9 @@ function spaceColor(t, space) {
 
 export default class SpaceHistory extends View {
   init(_props, cx) {
-    const ids = props()?.spaceIds ?? shared('space.navigation')?.recent ?? []
+    const ids = props()?.spaceIds ?? [
+      ...new Set((shared('space.navigation')?.entries ?? []).slice().reverse()),
+    ]
     const active = spaces().find((space) => space.active)?.id
     this.at = Math.max(0, ids.indexOf(active))
     this.scroll = VirtualListScrollHandle.new()
@@ -44,7 +46,10 @@ export default class SpaceHistory extends View {
     const current = spaces()
     const byId = new Map(current.map((space) => [space.id, space]))
     const ids = [
-      ...new Set(props()?.spaceIds ?? shared('space.navigation')?.recent ?? []),
+      ...new Set(
+        props()?.spaceIds ??
+          (shared('space.navigation')?.entries ?? []).slice().reverse(),
+      ),
     ]
     const recent = ids.map((id) => byId.get(id)).filter(Boolean)
     this.at = Math.max(0, Math.min(this.at, recent.length - 1))

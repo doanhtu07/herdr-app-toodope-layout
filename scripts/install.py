@@ -14,18 +14,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "TooDope"
-SHORTCUT_ACTION = "toodope-workspace-status.recent"
-LEGACY_SHORTCUT_ACTION = "toodope-spaces.recent"
+
 SHORTCUT_SECTION = "layout:TooDope"
-SHORTCUT_CONTEXTS = ("global", "terminal", SHORTCUT_SECTION)
+
+# Action names older installs bound to Cmd+Shift+J / Ctrl+Shift+J. Recent
+# spaces is a palette command now; the names are kept so the installer and
+# uninstaller can remove bindings they created.
+RECENT_SPACES_ACTION = "toodope-workspace-status.recent"
+LEGACY_RECENT_SPACES_ACTION = "toodope-spaces.recent"
+RETIRED_RECENT_SPACES_ACTIONS = (
+    RECENT_SPACES_ACTION,
+    LEGACY_RECENT_SPACES_ACTION,
+)
+
 NEW_SPACE_ACTION = "toodope-workspace-status.new-space"
 NEW_SPACE_KEY = "cmd-n"
 NEW_SPACE_DEFAULT = "space.new"
+
 RETIRED_MODS = "toodope-sidebar-tabs"
 
 
-def shortcut_for_platform(platform: str | None = None) -> tuple[str, str]:
-    """Return the Herdr key spelling and friendly label for this OS."""
+def retired_shortcut_for_platform(platform: str | None = None) -> tuple[str, str]:
+    """Return the key older versions used for recent spaces, and its label."""
     platform = platform or sys.platform
     if platform == "darwin":
         return "cmd-shift-j", "Cmd+Shift+J"
@@ -168,53 +178,36 @@ def write_keys(path: Path, keys: dict) -> str | None:
     return None
 
 
-def merge_shortcut(config: Path, platform: str | None = None) -> tuple[str, bool]:
-    """Add the recent-spaces shortcut without replacing existing bindings."""
+def remove_shortcut(
+    config: Path, platform: str | None = None
+) -> tuple[str | None, bool]:
+    """Remove the recent-spaces key older versions added; it is a command now."""
     path = config / "keys.json"
-    key, label = shortcut_for_platform(platform)
-    manual = f"add {label}: {SHORTCUT_ACTION} under {SHORTCUT_SECTION!r} in keys.json manually."
+    key, label = retired_shortcut_for_platform(platform)
     keys, problem = read_keys(path)
     if problem:
-        return (f"Warning: {problem} {manual}", True)
+        return (
+            f"Warning: {problem} remove {label} from keys.json manually.",
+            True,
+        )
 
-    for section_name in SHORTCUT_CONTEXTS:
-        bindings = keys.get(section_name, {})
-        if not isinstance(bindings, dict):
-            return (
-                f"Warning: left {path} unchanged; {section_name!r} must be an object.",
-                True,
-            )
-        if key in bindings and bindings[key] != SHORTCUT_ACTION:
-            if (
-                section_name == SHORTCUT_SECTION
-                and bindings[key] == LEGACY_SHORTCUT_ACTION
-            ):
-                continue
+    bindings = keys.get(SHORTCUT_SECTION)
+    if not isinstance(bindings, dict):
+        return (None, False)
+    if bindings.get(key) not in RETIRED_RECENT_SPACES_ACTIONS:
+        return (None, False)
 
-            existing = bindings[key]
-
-            return (
-                f"Warning: {label} is already bound to {existing!r} in "
-                f"{section_name!r}; left {path} unchanged.",
-                True,
-            )
-
-    layout_bindings = keys.setdefault(SHORTCUT_SECTION, {})
-    if layout_bindings.get(key) == SHORTCUT_ACTION:
-        return (f"{label} already opens recent spaces in TooDope.", False)
-
-    migrated = layout_bindings.get(key) == LEGACY_SHORTCUT_ACTION
-    layout_bindings[key] = SHORTCUT_ACTION
+    del bindings[key]
+    if not bindings:
+        del keys[SHORTCUT_SECTION]
     error = write_keys(path, keys)
     if error:
-        return (f"Warning: couldn't add {label} to {path}: {error}.", True)
+        return (f"Warning: couldn't remove {label} from {path}: {error}.", True)
 
-    if migrated:
-        return (
-            f"Updated {label} to open recent spaces in the TooDope layout.",
-            False,
-        )
-    return (f"Added {label} to open recent spaces in the TooDope layout.", False)
+    return (
+        f"Removed {label}; Recent spaces is a command now.",
+        False,
+    )
 
 
 def merge_new_space(config: Path, platform: str | None = None) -> tuple[str, bool]:
@@ -286,10 +279,12 @@ def install(config: Path) -> int:
     for name in mod_names:
         shutil.copytree(SOURCE / "mods" / name, mods / name)
 
-    message, warning = merge_shortcut(config)
-    print(message, file=sys.stderr if warning else sys.stdout)
+    message, warning = remove_shortcut(config)
+    if message:
+        print(message, file=sys.stderr if warning else sys.stdout)
     message, warning = merge_new_space(config)
     print(message, file=sys.stderr if warning else sys.stdout)
+
     return len(mod_names)
 
 
