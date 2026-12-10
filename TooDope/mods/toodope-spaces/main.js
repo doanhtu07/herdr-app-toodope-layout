@@ -1,7 +1,8 @@
-// Workspace spaces: stable colored avatars, worktrees under their checkout,
-// grouped by machine when more than one is known. The second row shows active
-// processes and the total number of changed files across the unique projects in
-// its panes. Click to switch, right-click for its menu, drag to reorder.
+// Workspace spaces: stable colored avatars, worktrees under their checkout
+// (or flat, by option), grouped by machine when more than one is known. The
+// second row shows active processes and the total number of changed files
+// across the unique projects in its panes. Click to switch, right-click for its
+// menu, drag to reorder.
 
 import { View, div, svg } from 'gpui-kit'
 import { v_flex, h_flex } from 'gpui-base'
@@ -119,6 +120,9 @@ const MARK = {
 
 const DEFAULT_COLOR = 'ansi6'
 const lettersOn = () => layoutOptions().space_marks === 'letter'
+// Worktree spaces sit under their main checkout unless the option keeps them
+// flat; flat never reorders spaces.
+const worktreesGrouped = () => layoutOptions().space_worktrees !== 'flat'
 const themeFill = (t, color) =>
   typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)
     ? color
@@ -475,12 +479,15 @@ export default class Spaces extends View {
     return known ? total : null
   }
 
-  // Spaces in order, each worktree space moved under its main checkout's.
+  // Spaces in order, each worktree space moved under its main checkout's unless
+  // the Worktrees option keeps them flat.
   ordered(activeCounts, agentCounts) {
     const sp = spaces(),
       ps = panes()
+    const nest = worktreesGrouped()
 
     const ready = (w) =>
+      !nest ||
       this.shown.has(w.id) ||
       where(w, ps) in this.git ||
       Date.now() - (this.born[w.id] ??= Date.now()) > 1500
@@ -495,6 +502,9 @@ export default class Spaces extends View {
       active: activeCounts.get(w.id) ?? 0,
       agentCount: agentCounts.get(w.id) ?? 0,
     }))
+
+    // Flat: leave the saved order alone and show every space right away.
+    if (!nest) return list.map((r) => ({ ...r, tree: null }))
 
     const mains = new Set(
       list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo),

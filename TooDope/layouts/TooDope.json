@@ -160,6 +160,22 @@
         }
       ]
     },
+    "space_worktrees": {
+      "kind": "choice",
+      "label": "Worktrees",
+      "description": "Whether a worktree space sits under its main checkout in the Spaces list.",
+      "default": "group",
+      "choices": [
+        {
+          "value": "group",
+          "label": "Group"
+        },
+        {
+          "value": "flat",
+          "label": "Flat"
+        }
+      ]
+    },
     "helpers": {
       "kind": "choice",
       "label": "Helpers",
