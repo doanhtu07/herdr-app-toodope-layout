@@ -28,7 +28,7 @@ A TooDope keeps Herdr's new sheet layout look and adds a few useful twists: pane
 
 ## Built from
 
-- `layouts/TooDope.json`: root row with the TooDope layout options, fixed Spaces sidebar with a status footer, top bar, one sheet workspace, and a hidden right panel stack holding the vertical tab list and Agents.
+- `layouts/TooDope.json`: root row with the TooDope layout options, fixed Spaces sidebar with a status footer, top bar, one sheet workspace, and a hidden right panel stack holding the vertical tab list and Agents. Its root `preview` points at `layouts/TooDope.png`, and the installer copies the package's `preview.png` there so Settings shows the layout picture.
 - `toodope-workspace-chrome`: the Herdr window brand/header with stronger theme-aware hover states. Its sidebar button follows the Sidebar button option, folding to a rail or hiding the sidebar (with the sheet-left margin standing in).
 - `toodope-spaces`: workspace list, the recent-space dialog control, active-terminal and changed-file counts, and per-pane Git data for the status footer. Its changed-file count sums the unique projects in each space's panes (deduplicated by Git working tree, so subfolders and repeated panes do not double-count). It uses Herdr's built-in Spaces/worktree data along with `machines`, `panes`, `hc`, `exec`, `watchFolder`, `nextCommand`, local storage, shared state, overlays, and `space.select`/`space.move`/`space.new` commands. It reads the Space marks option for dots or letters, and the Worktrees option (Group or Flat) that decides whether linked worktrees nest under their main checkout (Flat never reorders spaces), and the header's add button sends `toodope-workspace-status.new-space`, which inserts after the selected space. It runs `hc`, `git`, and reads Git metadata in displayed workspaces; it does not make network requests.
 - `toodope-agents`: a TooDope-compatible copy of Herdr's shipped Agents list. In the right panel it shows its heading with the agent total and needs-you count, the sort control, and retains Herdr's grouping, status, pinning, sub-agent, and focus behavior. Its Helpers option decides whether helper terminals start folded; a helper that needs you always shows.
@@ -48,14 +48,14 @@ A TooDope keeps Herdr's new sheet layout look and adds a few useful twists: pane
 - The layout depends on the named shipped Herdr mods and commands being available in the installed Herdr version.
 - Git status and foreground-process details depend on `git` and `hc`; Open in VS Code additionally depends on the `code` command being installed and available in the relevant machine's PATH.
 - Git status refreshes on file changes where supported, with a slower fallback. Remote machines must be reachable for their data to update.
-- The installer replaces the package's layout and named mod folders, and removes its retired `toodope-sidebar-tabs` mod. It adds the New space key to `keys.json` without replacing a binding that is already taken, removes the recent-spaces key older versions added, and leaves Herdr's generated `.state` data, settings, and unrelated files alone.
+- The installer replaces the package's layout and named mod folders, copies `preview.png` to `layouts/TooDope.png` for Settings, and removes its retired `toodope-sidebar-tabs` mod. It adds the New space key to `keys.json` without replacing a binding that is already taken, removes the recent-spaces key older versions added, and leaves Herdr's generated `.state` data, settings, and unrelated files alone.
 - Herdr reads installed mods' `palette` lists globally. TooDope's palette commands stay listed under other layouts, but only work while TooDope is shown, because its status footer hosts the commands.
 - The macOS menu bar's New Space item still runs Herdr's `space.new` and appends at the end; only the TooDope add button, the top bar's add menu, and the bound New space key insert after the selected space. A person who bound that key to something else keeps their binding and gets Herdr's default behavior.
 
 ## Done when
 
 - `herdr-app check` passes for all ten custom mods (substitute the installed config path).
-- The layout appears as `TooDope` and `herdr-app do layout.switch --name TooDope` opens the layout.
+- The layout appears as `TooDope` with its picture in Settings › Look, and `herdr-app do layout.switch --name TooDope` opens the layout.
 - The Spaces list fills the left sidebar with no view tabs; the top bar shows a new-tab button plus Tabs and Agents chips, with no Files or Changes buttons, and either chip switches the right panel without a mod error.
 - The Tabs chip opens a vertical tab list in the right column, with a Tabs heading and one row per tab. Agents hides while it is shown, and the active chip is filled.
 - Switching spaces restores each space's last right-column view, and clicking the active chip hides the column.

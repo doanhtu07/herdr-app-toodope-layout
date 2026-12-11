@@ -384,5 +384,6 @@
   "background": "chrome",
   "terminal_padding": [6, 18],
   "titlebar": "none",
-  "traffic_lights": [12, 16]
+  "traffic_lights": [12, 16],
+  "preview": "layouts/TooDope.png"
 }

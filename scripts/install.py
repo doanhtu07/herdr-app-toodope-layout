@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "TooDope"
+PREVIEW = SOURCE / "preview.png"
 
 SHORTCUT_SECTION = "layout:TooDope"
 
@@ -110,6 +111,8 @@ def validate_sources() -> tuple[tuple[str, ...], tuple[str, ...]]:
 
     if not layout_names:
         raise RuntimeError(f"No packaged layouts found: {layouts}")
+    if not PREVIEW.is_file():
+        raise RuntimeError(f"No packaged layout preview found: {PREVIEW}")
     if not mod_names:
         raise RuntimeError(f"No packaged TooDope mods found: {mods}")
 
@@ -276,6 +279,9 @@ def install(config: Path) -> int:
 
     for name in layout_names:
         shutil.copy2(SOURCE / "layouts" / name, layouts / name)
+    # The layout's root "preview" points at layouts/TooDope.png; Herdr resolves
+    # that path from its home folder.
+    shutil.copy2(PREVIEW, layouts / "TooDope.png")
     for name in mod_names:
         shutil.copytree(SOURCE / "mods" / name, mods / name)
 
