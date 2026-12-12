@@ -40,6 +40,12 @@ export default class ActiveTerminals extends View {
     const entries = groups.flatMap(({ space, terminals }) =>
       terminals.map((terminal) => ({ space, terminal })),
     )
+    const perTab = new Map()
+    for (const { space, terminals } of groups)
+      for (const terminal of terminals) {
+        const key = `${space.id}|${terminal.tab}`
+        perTab.set(key, (perTab.get(key) ?? 0) + 1)
+      }
     this.at = Math.max(0, Math.min(this.at, entries.length - 1))
     const rows = []
     const entryRows = []
@@ -107,6 +113,11 @@ export default class ActiveTerminals extends View {
       const tab = tabIndex >= 0 ? space.tabs[tabIndex] : undefined
       const tabLabel =
         tab?.name || (tabIndex >= 0 ? `Tab ${tabIndex + 1}` : 'Tab')
+      const multi = (perTab.get(`${space.id}|${terminal.tab}`) ?? 1) > 1
+      const showName =
+        Boolean(terminal.name) &&
+        terminal.name !== terminal.terminal &&
+        (multi || terminal.name !== tabLabel)
 
       return h_flex()
         .id(row.key)
@@ -134,14 +145,27 @@ export default class ActiveTerminals extends View {
             .text_color(t.ansi2),
         )
         .child(
-          div()
+          v_flex()
             .flex_1()
             .min_w(0)
-            .truncate()
-            .text_size(12.5)
-            .font_medium()
-            .text_color(t.foreground)
-            .child(tabLabel),
+            .child(
+              div()
+                .truncate()
+                .text_size(12.5)
+                .font_medium()
+                .text_color(t.foreground)
+                .child(tabLabel),
+            )
+            .when(showName, (el) =>
+              el.child(
+                div()
+                  .truncate()
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .tooltip(terminal.name)
+                  .child(terminal.name),
+              ),
+            ),
         )
     }
 

@@ -144,6 +144,31 @@ function hasActiveProcess(info, terminal, foregroundActive) {
   return foregroundActive?.[terminal?.address] === true
 }
 
+// A terminal's readable name: a pane follows its live title (status glyph
+// stripped, but paths fall back to the program), while a helper has no pane and
+// uses its own name/template like the Tabs and Agents lists.
+function cleanTitle(value) {
+  return (value ?? '')
+    .replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, '')
+    .replace(/^\[ [!.] \] /, '')
+    .trim()
+}
+
+function terminalDisplayName(pane, terminal) {
+  const program = pane?.program ?? terminal?.program
+
+  if (pane) {
+    const title = cleanTitle(pane.title)
+    const path = /^[~/]|^[A-Za-z]:\\/.test(
+      (pane.title ?? '').replace(/^[^\p{L}\p{N}~/]+/u, ''),
+    )
+
+    return (title && !path ? title : program?.name) || 'Terminal'
+  }
+
+  return terminal?.name || terminal?.template || program?.name || ''
+}
+
 // Count foreground processes, not shells waiting at a prompt. Agents count
 // only while working; other non-shell foreground programs count as active.
 function activeTerminalCounts(
@@ -202,13 +227,12 @@ function activeTerminalCounts(
       if (tab) tabCounts.set(tab, (tabCounts.get(tab) ?? 0) + 1)
 
       const pane = paneByAddress.get(address)
-      const program = pane?.program ?? terminal.program
       activeBySpace[space] ??= []
       activeBySpace[space].push({
         terminal: address,
         pane: pane?.pane,
         tab,
-        name: pane?.title || program?.name || 'Terminal',
+        name: terminalDisplayName(pane, terminal),
         directory: pane?.cwd || terminal.cwd,
       })
     }
