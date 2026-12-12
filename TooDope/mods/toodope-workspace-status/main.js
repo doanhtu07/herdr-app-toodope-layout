@@ -111,8 +111,9 @@ const isHome = (path) =>
 
 // hc starts commands as `bash -lc "..."`. That shell stays the process group
 // leader, so core reports the shell's own PID as the foreground PID even while
-// it runs the command. An interactive shell has no command flag; one carrying
-// `-c` is busy with the script it was started to run.
+// it runs the command. An interactive shell has only flags (`-l`, `-i`); a
+// shell carrying `-c`, a script path, or another positional argument is busy
+// with the command it was started to run.
 function shellRunsCommand(terminal) {
   const argv = terminal?.foreground?.argv ?? terminal?.argv
   if (!Array.isArray(argv)) return false
@@ -120,7 +121,10 @@ function shellRunsCommand(terminal) {
     (arg, index) =>
       index > 0 &&
       typeof arg === 'string' &&
-      /^-[A-Za-z]*c[A-Za-z]*$/.test(arg),
+      arg !== '' &&
+      !/^[-+]/.test(arg) &&
+      // `env NAME=value program` carries its environment before the command.
+      !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg),
   )
 }
 
