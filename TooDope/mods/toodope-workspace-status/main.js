@@ -109,11 +109,28 @@ async function launchCode(args, options) {
 const isHome = (path) =>
   path?.replace(/\/+$/, '') === home().replace(/\/+$/, '')
 
+// hc starts commands as `bash -lc "..."`. That shell stays the process group
+// leader, so core reports the shell's own PID as the foreground PID even while
+// it runs the command. An interactive shell has no command flag; one carrying
+// `-c` is busy with the script it was started to run.
+function shellRunsCommand(terminal) {
+  const argv = terminal?.foreground?.argv ?? terminal?.argv
+  if (!Array.isArray(argv)) return false
+  return argv.some(
+    (arg, index) =>
+      index > 0 &&
+      typeof arg === 'string' &&
+      /^-[A-Za-z]*c[A-Za-z]*$/.test(arg),
+  )
+}
+
 function hasActiveProcess(info, terminal, foregroundActive) {
   const program = info?.program ?? terminal?.program
 
   if (program?.agent) return (info?.status ?? terminal?.status) === 'working'
   if (program?.shell === false) return true
+
+  if (shellRunsCommand(terminal)) return true
 
   // A shell stays the reported program while it runs a foreground script.
   // Core exposes that process group's leader separately from the shell PID.
@@ -346,9 +363,10 @@ export default class WorkspaceStatus extends View {
               const current = JSON.parse(result.stdout)
               return [
                 terminal.address,
-                Number.isInteger(current.pid) &&
-                  Number.isInteger(current.foreground?.pid) &&
-                  current.foreground.pid !== current.pid,
+                shellRunsCommand(current) ||
+                  (Number.isInteger(current.pid) &&
+                    Number.isInteger(current.foreground?.pid) &&
+                    current.foreground.pid !== current.pid),
               ]
             } catch {
               return null
