@@ -82,6 +82,35 @@ function title(tab, l) {
     live.toLowerCase() !== l?.program?.key
   return (tab.name === prog || !tab.named) && telling ? live : tab.name
 }
+// Terminals with a foreground process right now, as the status footer counts
+// them: the same set the Tabs list colors its green dot from. It includes
+// helper terminals, which have no tab row of their own.
+function activeTerminals() {
+  const bySpace = shared('space.activeTerminals')
+  const active = new Set()
+  if (!bySpace || typeof bySpace !== 'object') return active
+
+  for (const list of Object.values(bySpace))
+    if (Array.isArray(list))
+      for (const item of list)
+        if (typeof item?.terminal === 'string') active.add(item.terminal)
+
+  return active
+}
+
+// The green dot the Tabs list and pane headers use: this exact terminal has a
+// foreground process. One dot per active terminal keeps it consistent with the
+// counts the space rows and status footer show.
+function activeDot(t, id) {
+  return div()
+    .id(id)
+    .size(6)
+    .flex_none()
+    .rounded(3)
+    .bg(t.ansi2)
+    .tooltip('Active terminal')
+}
+
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 }
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -272,11 +301,13 @@ export default class Agents extends View {
     })
   }
 
-  subRow(t, s, shown, compact) {
+  subRow(t, s, shown, compact, active) {
     const k = s.t
     const st = kidStatus(k, this.listed)
     const pic = icon(k.program, 14, t.foreground)
     const on = k.address === shown
+    const running = active.has(k.address)
+
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(39)
@@ -312,6 +343,13 @@ export default class Agents extends View {
         ),
       )
       .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))
+      .when(running, (el) =>
+        el.child(
+          div()
+            .mr(8)
+            .child(activeDot(t, `sub-active-${k.address}`)),
+        ),
+      )
       .child(
         div()
           .flex_1()
@@ -386,6 +424,7 @@ export default class Agents extends View {
     const needs = list.filter((a) => a.status === 'blocked').length
     this.listed = new Map(list.map((a) => [a.address, a.status]))
     const all = terminals()
+    const active = activeTerminals()
     this.migratePins(all)
     const shown = focused()?.agent
     const now = Date.now()
@@ -440,7 +479,10 @@ export default class Agents extends View {
       const folded = subs.length > 0 && helperFolded(a, subs)
       const r = row(a, i, subs, folded)
       if (folded) return [r]
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))]
+      return [
+        r,
+        ...subs.map((s) => this.subRow(t, s, shown, byPriority, active)),
+      ]
     }
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
@@ -523,6 +565,7 @@ export default class Agents extends View {
 
     const row = (a, i, subs = [], folded = false) => {
       const pic = icon(a.program, 16, t.foreground)
+      const running = active.has(a.address)
       const more = detail.get(a.address)
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes('/') ? a.address.split('/')[0] : null
@@ -645,6 +688,7 @@ export default class Agents extends View {
               .child(pic),
           ),
         )
+        .when(running, (el) => el.child(activeDot(t, `ag-active-${a.address}`)))
         .child(
           h_flex()
             .flex_1()

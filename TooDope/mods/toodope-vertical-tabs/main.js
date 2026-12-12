@@ -1,6 +1,14 @@
 import { View, div, svg, image } from 'gpui-kit'
 import { h_flex, v_flex, ScrollHandle } from 'gpui-base'
-import { spaces, panes, run, openOverlay, theme, shared } from 'herdr'
+import {
+  spaces,
+  panes,
+  terminals,
+  run,
+  openOverlay,
+  theme,
+  shared,
+} from 'herdr'
 
 const DRAG_DELAY = 200
 const DRAG_DISTANCE = 6
@@ -28,6 +36,51 @@ function mix(background, foreground, weight) {
       })
       .join('')
   )
+}
+
+// Terminals with a foreground process right now. The same shared list the
+// space rows, status footer, pane headers, and Agents rows use.
+function runningTerminals() {
+  const bySpace = shared('space.activeTerminals')
+  const running = new Set()
+  if (!bySpace || typeof bySpace !== 'object') return running
+
+  for (const list of Object.values(bySpace))
+    if (Array.isArray(list))
+      for (const item of list)
+        if (typeof item?.terminal === 'string') running.add(item.terminal)
+  return running
+}
+
+// Live helper terminals that belong to a tab but have no pane of their own,
+// grouped by tab and ordered depth first. Ownership follows parent links from
+// each pane terminal, the same way the status footer attributes them.
+function helpersByTab(allPanes, allTerminals) {
+  const owner = new Map()
+  for (const pane of allPanes)
+    if (pane.terminal) owner.set(pane.terminal, pane.tab)
+
+  const children = new Map()
+  for (const terminal of allTerminals)
+    if (terminal.parent) {
+      const list = children.get(terminal.parent) ?? []
+      list.push(terminal)
+      children.set(terminal.parent, list)
+    }
+
+  const helpers = new Map()
+  const add = (terminal, tab, depth) => {
+    if (terminal.state !== 'live') return
+    if (!helpers.has(tab)) helpers.set(tab, [])
+    helpers.get(tab).push({ terminal, depth })
+    for (const child of children.get(terminal.address) ?? [])
+      add(child, tab, depth + 1)
+  }
+
+  for (const terminal of allTerminals)
+    if (terminal.parent && owner.has(terminal.parent))
+      add(terminal, owner.get(terminal.parent), 0)
+  return helpers
 }
 
 function tabMoveIndex(tabs, sourceID, targetID, after) {
@@ -209,6 +262,8 @@ export default class VerticalTabs extends View {
     const tabs = space?.tabs ?? []
     const allPanes = panes()
     const activeCounts = shared('space.activeTabTerminalCounts') ?? {}
+    const running = runningTerminals()
+    const helpers = helpersByTab(allPanes, terminals())
     const active = tabs.findIndex((tab) => tab.active)
 
     if (active !== this.selected) {
@@ -282,15 +337,17 @@ export default class VerticalTabs extends View {
         )
         .when((activeCounts[tab.id] ?? 0) > 0, (el) =>
           el.child(
-            div()
+            h_flex()
               .id(`vt-active-terminal-${tab.id}`)
-              .size(6)
               .flex_none()
-              .rounded(3)
-              .bg(t.ansi2)
+              .gap(3)
+              .items_center()
+              .text_color(t.ansi2)
               .tooltip(
-                `${activeCounts[tab.id]} active terminal${activeCounts[tab.id] === 1 ? '' : 's'}`,
-              ),
+                `${activeCounts[tab.id]} active terminal${activeCounts[tab.id] === 1 ? '' : 's'} in this tab, including helpers`,
+              )
+              .child(div().size(6).flex_none().rounded(3).bg(t.ansi2))
+              .child(String(activeCounts[tab.id])),
           ),
         )
         .child(div().flex_1().min_w(0).truncate().child(name))
@@ -360,6 +417,52 @@ export default class VerticalTabs extends View {
         )
     }
 
+    // Helpers belong to their parent's tab but have no pane (and so no row of
+    // their own in the tab model). Show them nested under the tab so the green
+    // dots and active-terminal counts have a visible terminal behind them.
+    const helperRow = (tab, entry) => {
+      const k = entry.terminal
+      const program = k.program
+      const name = k.name || k.title || program?.name || k.address
+      return h_flex()
+        .id(`vt-helper-${tab.id}-${k.address}`)
+        .h(26)
+        .flex_none()
+        .rounded(6)
+        .pl(28 + entry.depth * 14)
+        .pr(8)
+        .gap(7)
+        .items_center()
+        .text_size(11.5)
+        .text_color(t.muted)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(`Peek at ${name}`)
+        .on_click(() => run('terminal.peek', { terminal: k.address }))
+        .when(Boolean(program?.icon), (el) =>
+          el.child(
+            div()
+              .flex_none()
+              .opacity(0.7)
+              .child(
+                program.tint
+                  ? svg(program.icon).size(12).text_color(t.muted)
+                  : image(program.icon).size(12),
+              ),
+          ),
+        )
+        .when(running.has(k.address), (el) =>
+          el.child(
+            div()
+              .size(6)
+              .flex_none()
+              .rounded(3)
+              .bg(t.ansi2)
+              .tooltip('Active terminal'),
+          ),
+        )
+        .child(div().flex_1().min_w(0).truncate().child(name))
+    }
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -422,7 +525,19 @@ export default class VerticalTabs extends View {
               cx.notify()
             }
           })
-          .children(tabs.map(row)),
+          .children(
+            tabs.map((tab) =>
+              v_flex()
+                .flex_none()
+                .gap(2)
+                .child(row(tab))
+                .children(
+                  (helpers.get(tab.id) ?? []).map((entry) =>
+                    helperRow(tab, entry),
+                  ),
+                ),
+            ),
+          ),
       )
   }
 }
