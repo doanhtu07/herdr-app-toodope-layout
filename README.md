@@ -61,6 +61,13 @@ layout click state. After installation, select it with:
 herdr-app do layout.switch --name TooDope
 ```
 
+## Agent resume
+
+TooDope restores the window layout, not the programs inside it. Herdr resumes a
+kept terminal only when the program reports an OSC 7577 resume command; a
+program that does not report comes back as a shell in its last folder. This
+repo does not install agent-side resume reporters.
+
 ## Uninstall
 
 Run from the repository root:

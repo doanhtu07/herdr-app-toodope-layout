@@ -42,6 +42,7 @@ def remove_keybindings(config: Path) -> int:
         NEW_SPACE_ACTION,
     }
     removed = 0
+
     for section, bindings in list(keys.items()):
         if not isinstance(bindings, dict):
             continue
@@ -54,8 +55,10 @@ def remove_keybindings(config: Path) -> int:
 
     if removed:
         error = write_keys(path, keys)
+
         if error:
             raise RuntimeError(f"Couldn't update {path}: {error}.")
+
     return removed
 
 
@@ -102,6 +105,7 @@ def main() -> int:
         f"Removed {removed_layouts} TooDope layouts and {removed_mods} mod folders "
         f"from {config}"
     )
+
     if removed_keys:
         print(
             f"Removed {removed_keys} TooDope keybindings; "
