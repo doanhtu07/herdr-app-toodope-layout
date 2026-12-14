@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "TooDope Picker",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "offset": 40,
+    "width": 680,
+    "height": 0.8
+  },
+  "palette": [
+    {
+      "title": "Go to space, tab, or pane…",
+      "command": "mod.open",
+      "args": { "name": "toodope-picker" },
+      "group": "TooDope",
+      "words": "switch jump find picker fuzzy"
+    }
+  ]
+}

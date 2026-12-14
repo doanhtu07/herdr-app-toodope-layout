@@ -16,6 +16,7 @@ TooDope layout for Herdr App.
 - **Pane header:** a green dot marks panes with a foreground process, and a button copies the pane's full context.
 - **Bottom bar:** chosen-pane copy-path and VS Code actions, plus machine-wide active-terminal count and the chosen pane's branch and changed-file count. Click the active-terminal count to see active terminals grouped by space.
 - **Command palette:** Navigate back, Navigate forward, Recent spaces, Copy path, and Open in VS Code commands; the pane actions act on the focused-pane history or the chosen pane.
+- **Fuzzy picker:** Cmd+P (Ctrl+P) opens every space, tab, and pane, including quiet spaces. Letters match in order with the best match first, matched letters light up, and ↑/↓, Enter, and Esc navigate, open, and close.
 
 ## Development
 
@@ -53,9 +54,12 @@ It replaces `layouts/TooDope.json` and the package's `mods/toodope-*` folders,
 and removes the retired `toodope-sidebar-tabs` mod. It adds the New space
 command to Cmd+N (Ctrl+N) in `keys.json`, scoped to the TooDope layout, when
 that key is available; a conflict is reported without being overwritten. It
-removes the recent-spaces key older versions added, because recent spaces is a
-command now. It does not touch other layouts, mods, settings, or Herdr-managed
-layout click state. After installation, select it with:
+also points Cmd+P and Ctrl+P at the TooDope picker in the TooDope layout while
+those keys still hold Herdr's stock picker or palette, and reports a custom
+binding without replacing it. It removes the recent-spaces key older versions
+added, because recent spaces is a command now. It does not touch other layouts,
+mods, settings, or Herdr-managed layout click state. After installation, select
+it with:
 
 ```sh
 herdr-app do layout.switch --name TooDope
@@ -79,8 +83,8 @@ python3 scripts/uninstall.py
 Use `--config "/path/to/herdr-app"` to select a config folder explicitly. The
 uninstaller removes TooDope's layout and packaged mods, plus the retired
 sidebar-tabs mod. It removes only bindings whose actions still point to TooDope
-recent-spaces or new-space actions; unrelated or subsequently changed bindings,
-other layouts, settings, and Herdr-managed state are preserved.
+recent-spaces, new-space, or picker actions; unrelated or subsequently changed
+bindings, other layouts, settings, and Herdr-managed state are preserved.
 If TooDope is currently open, switch to another installed layout in Herdr before
 restarting the app.
 

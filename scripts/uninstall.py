@@ -10,6 +10,7 @@ from pathlib import Path
 from install import (
     LEGACY_RECENT_SPACES_ACTION,
     NEW_SPACE_ACTION,
+    PICKER_ACTION,
     RECENT_SPACES_ACTION,
     RETIRED_MODS,
     SHORTCUT_SECTION,
@@ -40,6 +41,7 @@ def remove_keybindings(config: Path) -> int:
         RECENT_SPACES_ACTION,
         LEGACY_RECENT_SPACES_ACTION,
         NEW_SPACE_ACTION,
+        PICKER_ACTION,
     }
     removed = 0
 

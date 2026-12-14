@@ -32,6 +32,12 @@ NEW_SPACE_ACTION = "toodope-workspace-status.new-space"
 NEW_SPACE_KEY = "cmd-n"
 NEW_SPACE_DEFAULT = "space.new"
 
+PICKER_ACTION = "mod.open:toodope-picker"
+# The stock Cmd+P/Ctrl+P picker and the stock command palette can be replaced:
+# either of those is the shortcut the person already had, not a custom choice.
+PICKER_STOCK_ACTIONS = ("mod.open:picker", "app.palette")
+PICKER_KEYS = ("ctrl-p", "cmd-p")
+
 RETIRED_MODS = "toodope-sidebar-tabs"
 
 
@@ -264,6 +270,99 @@ def merge_new_space(config: Path, platform: str | None = None) -> tuple[str, boo
     )
 
 
+def picker_keys(platform: str | None = None) -> tuple[str, ...]:
+    """The picker keys this OS can use. Cmd is macOS-only; Ctrl+P fits elsewhere."""
+    platform = platform or sys.platform
+    if platform == "darwin":
+        return PICKER_KEYS
+    return ("ctrl-p",)
+
+
+def picker_labels(keys: tuple[str, ...]) -> str:
+    """A friendly list for installer messages, such as ``Cmd+P and Ctrl+P``."""
+    labels = {"cmd-p": "Cmd+P", "ctrl-p": "Ctrl+P"}
+    return " and ".join(labels.get(key, key) for key in keys)
+
+
+def merge_picker_keys(config: Path, platform: str | None = None) -> tuple[str, bool]:
+    """Point Cmd+P/Ctrl+P at the TooDope picker, leaving custom bindings alone."""
+    path = config / "keys.json"
+    wanted = picker_keys(platform)
+    label = picker_labels(wanted)
+    manual = (
+        f"add {', '.join(f'{key}: {PICKER_ACTION}' for key in wanted)} "
+        f"under {SHORTCUT_SECTION!r} in keys.json manually."
+    )
+    keys, problem = read_keys(path)
+    if problem:
+        return (f"Warning: {problem} {manual}", True)
+
+    changed: list[str] = []
+    blocked: list[tuple[str, str, str]] = []
+
+    for key in wanted:
+        # A custom global or terminal binding is the person's choice; do not
+        # take it away just because this package has a nicer picker.
+        taken = None
+        for section_name in ("global", "terminal"):
+            bindings = keys.get(section_name, {})
+            if not isinstance(bindings, dict):
+                return (
+                    f"Warning: left {path} unchanged; "
+                    f"{section_name!r} must be an object.",
+                    True,
+                )
+            bound = bindings.get(key)
+            if bound is not None and bound not in PICKER_STOCK_ACTIONS:
+                if bound != PICKER_ACTION:
+                    taken = (section_name, bound)
+                    break
+
+        if taken:
+            blocked.append((key, taken[0], taken[1]))
+            continue
+
+        layout_bindings = keys.setdefault(SHORTCUT_SECTION, {})
+        if not isinstance(layout_bindings, dict):
+            return (
+                f"Warning: left {path} unchanged; {SHORTCUT_SECTION!r} must be "
+                "an object.",
+                True,
+            )
+
+        current = layout_bindings.get(key)
+        if current == PICKER_ACTION:
+            continue
+        if current is not None and current not in PICKER_STOCK_ACTIONS:
+            blocked.append((key, SHORTCUT_SECTION, current))
+            continue
+
+        layout_bindings[key] = PICKER_ACTION
+        changed.append(key)
+
+    if changed:
+        error = write_keys(path, keys)
+        if error:
+            return (f"Warning: couldn't set {label} in {path}: {error}.", True)
+
+    messages = []
+    if changed:
+        messages.append(
+            f"Set {picker_labels(tuple(changed))} to open the TooDope picker "
+            "in the TooDope layout."
+        )
+    for key, section_name, bound in blocked:
+        messages.append(
+            f"Left {key} alone because {section_name!r} is {bound!r}; "
+            f"set {key}: {PICKER_ACTION} under {SHORTCUT_SECTION!r} by hand to "
+            "use the TooDope picker there."
+        )
+    if not messages:
+        verb = "opens" if len(wanted) == 1 else "open"
+        messages.append(f"{label} already {verb} the TooDope picker.")
+    return (" ".join(messages), bool(blocked))
+
+
 def install(config: Path) -> int:
     layout_names, mod_names = validate_sources()
     layouts = config / "layouts"
@@ -289,6 +388,8 @@ def install(config: Path) -> int:
     if message:
         print(message, file=sys.stderr if warning else sys.stdout)
     message, warning = merge_new_space(config)
+    print(message, file=sys.stderr if warning else sys.stdout)
+    message, warning = merge_picker_keys(config)
     print(message, file=sys.stderr if warning else sys.stdout)
 
     return len(mod_names)
