@@ -457,7 +457,7 @@ export default class VerticalTabs extends View {
       // Three clearly separate surfaces: active follows the sheet, headers take
       // a vivid theme wash, and selected rows take a distinct hue. In a
       // multi-selection even the active row shows the selected fill.
-      const headerFill = mix(surface, t.done, 0.52)
+      const headerFill = mix(surface, t.done, 0.3)
       const selectedFill = mix(t.chrome, t.working, 0.5)
       const picked = selected && (multiSelect || !tab.active)
       const rowFill = picked

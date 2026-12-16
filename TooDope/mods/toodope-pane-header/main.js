@@ -158,7 +158,7 @@ export default class PaneHeader extends View {
     if (!p) return div()
     const background = p.program_background
     const headerFill = isHeader(p.name)
-      ? mixHex(background ?? base.background, base.done, 0.52)
+      ? mixHex(background ?? base.background, base.done, 0.3)
       : null
     const t = headerFill
       ? programInk(base, headerFill)
