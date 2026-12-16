@@ -23,6 +23,7 @@ import {
 
 const HISTORY_KEY = 'space.navigation'
 const PANE_HISTORY_KEY = 'pane.navigation'
+const TAB_SELECTION_KEY = 'toodope.tabs.selection'
 const HISTORY_LIMIT = 40
 
 function find(node, id) {
@@ -278,6 +279,7 @@ export default class WorkspaceStatus extends View {
         else if (command === 'new-space') this.newSpace(cx)
         else if (command === 'copy-path') this.copyChosenPath(cx)
         else if (command === 'open-vscode') this.openChosenProject(cx)
+        else if (command === 'rename-tab-pane') this.renameTabPane(panes())
       }
     })
   }
@@ -492,6 +494,47 @@ export default class WorkspaceStatus extends View {
     })
   }
 
+  // Tabs picked with Cmd/Ctrl-click or Shift-click in the Tabs list, in the
+  // active space. The list keeps this in shared state for palette and menu actions.
+  selectedTabs(space, ps) {
+    const stored = shared(TAB_SELECTION_KEY)
+    if (!space || stored?.space !== space.id || !Array.isArray(stored.ids))
+      return []
+
+    const picked = new Set(stored.ids)
+    return (space.tabs ?? []).filter((tab) => picked.has(tab.id))
+  }
+
+  chosenPaneInTab(ps, tabId) {
+    const mine = ps.filter((pane) => pane.tab === tabId)
+    return mine.find((pane) => pane.focused) ?? mine[0] ?? null
+  }
+
+  // Palette path and VS Code commands act on the selected tabs when there are
+  // any, otherwise on the chosen pane just like the footer buttons.
+  actionContext(sp = spaces(), ps = panes()) {
+    const space = sp.find((item) => item.active)
+    const tabs = this.selectedTabs(space, ps)
+    if (tabs.length) {
+      const seen = new Set()
+      const folders = []
+      for (const tab of tabs) {
+        const pane = this.chosenPaneInTab(ps, tab.id)
+        const cwd = pane?.cwd
+        if (!cwd || seen.has(cwd)) continue
+        seen.add(cwd)
+        folders.push({ tab, pane, cwd })
+      }
+      return { space, folders }
+    }
+
+    const { space: active, chosen, cwd } = this.chosenContext(sp, ps)
+    return {
+      space: active,
+      folders: cwd ? [{ pane: chosen, cwd }] : [],
+    }
+  }
+
   // The footer and the palette act on the pane being used, not the first pane
   // in the space: copy-path, VS Code, branch and changed files follow it.
   chosenContext(sp = spaces(), ps = panes()) {
@@ -563,11 +606,12 @@ export default class WorkspaceStatus extends View {
     })
   }
 
-  // The palette's commands mirror the footer's buttons, using the pane chosen
-  // when the command runs rather than when the palette opened.
+  // The palette's commands mirror the footer's buttons when no tabs are
+  // selected, and act on every selected tab's chosen pane when they are.
   copyChosenPath(cx) {
-    const { cwd } = this.chosenContext()
-    if (!cwd) {
+    const { folders } = this.actionContext()
+    const paths = folders.map((folder) => folder.cwd)
+    if (!paths.length) {
       notify({
         title: 'No folder to copy',
         body: 'The chosen pane has no folder path.',
@@ -575,12 +619,26 @@ export default class WorkspaceStatus extends View {
       })
       return
     }
-    this.copyPath(cwd, cx)
+    if (paths.length === 1) {
+      this.copyPath(paths[0], cx)
+      return
+    }
+
+    const text = paths.join('\n')
+    cx.write_to_clipboard(text)
+    notify({
+      title: `Copied ${paths.length} paths`,
+      body: text,
+      level: 'success',
+    })
   }
 
   openChosenProject(cx) {
-    const { space, cwd } = this.chosenContext()
-    if (!this.hasProject(space, cwd)) {
+    const { space, folders } = this.actionContext()
+    const projects = folders
+      .filter((folder) => this.hasProject(space, folder.cwd))
+      .map((folder) => folder.cwd)
+    if (!projects.length) {
       notify({
         title: 'No project to open',
         body: 'The chosen pane has no project folder.',
@@ -588,7 +646,27 @@ export default class WorkspaceStatus extends View {
       })
       return
     }
-    this.openProject(space, cwd, cx)
+    for (const cwd of projects) this.openProject(space, cwd, cx)
+  }
+
+  // Rename the shown tab and its first pane together.
+  renameTabPane(ps = panes()) {
+    const space = spaces().find((item) => item.active)
+    const tab =
+      space?.tabs?.find((item) => item.active) ?? space?.tabs?.[0] ?? null
+    if (!tab) return
+
+    const firstPane = ps.find((pane) => pane.tab === tab.id)
+    openOverlay({
+      mod: 'toodope-rename-tab-pane',
+      kind: 'dialog',
+      width: 430,
+      height: 240,
+      props: {
+        tabId: tab.id,
+        value: tab.named ? tab.name : (firstPane?.name ?? ''),
+      },
+    })
   }
 
   // The palette key as actually bound, not a hardcoded one; without a

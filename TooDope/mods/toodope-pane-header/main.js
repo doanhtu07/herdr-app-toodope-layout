@@ -21,6 +21,26 @@ function folder(cwd) {
       : cwd
 }
 
+// Any pane named "#Title" is a header pane, highlighted like its tab.
+function isHeader(name) {
+  return typeof name === 'string' && name.startsWith('#')
+}
+
+function mixHex(background, foreground, weight) {
+  return (
+    '#' +
+    [1, 3, 5]
+      .map((i) => {
+        const base = parseInt(background.slice(i, i + 2), 16)
+        const ink = parseInt(foreground.slice(i, i + 2), 16)
+        return Math.round(base + (ink - base) * weight)
+          .toString(16)
+          .padStart(2, '0')
+      })
+      .join('')
+  )
+}
+
 // A program that paints its own background (a full-screen app, say) also tints
 // the header, so the tab, header and program read as one surface.
 function programInk(theme, background) {
@@ -137,7 +157,14 @@ export default class PaneHeader extends View {
     const p = this.me()
     if (!p) return div()
     const background = p.program_background
-    const t = background ? programInk(base, background) : base
+    const headerFill = isHeader(p.name)
+      ? mixHex(background ?? base.background, base.done, 0.52)
+      : null
+    const t = headerFill
+      ? programInk(base, headerFill)
+      : background
+        ? programInk(base, background)
+        : base
 
     const name =
       p.name ||
@@ -190,7 +217,8 @@ export default class PaneHeader extends View {
         .px(14)
         .gap(8)
         .items_center()
-        .when(!background, (el) => el.bg(t.background))
+        .when(Boolean(headerFill), (el) => el.bg(headerFill))
+        .when(!headerFill && !background, (el) => el.bg(t.background))
         .when(!background, (el) => el.border_b(1).border_color(t.border))
         .text_size(12.5)
         .on_hover((hovered, cx) => {

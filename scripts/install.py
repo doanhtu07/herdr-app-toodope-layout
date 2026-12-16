@@ -38,7 +38,7 @@ PICKER_ACTION = "mod.open:toodope-picker"
 PICKER_STOCK_ACTIONS = ("mod.open:picker", "app.palette")
 PICKER_KEYS = ("ctrl-p", "cmd-p")
 
-RETIRED_MODS = "toodope-sidebar-tabs"
+RETIRED_MODS = ("toodope-sidebar-tabs",)
 
 
 def retired_shortcut_for_platform(platform: str | None = None) -> tuple[str, str]:

@@ -53,6 +53,12 @@
       "command": "toodope-workspace-status.open-vscode",
       "group": "TooDope",
       "words": "code editor project folder"
+    },
+    {
+      "title": "Rename tab and pane",
+      "command": "toodope-workspace-status.rename-tab-pane",
+      "group": "TooDope",
+      "words": "rename tab pane title header hash # name"
     }
   ]
 }

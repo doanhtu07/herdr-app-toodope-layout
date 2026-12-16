@@ -8,11 +8,27 @@ import {
   openOverlay,
   theme,
   shared,
+  setShared,
 } from 'herdr'
 
 const DRAG_DELAY = 200
 const DRAG_DISTANCE = 6
 const ROW_HEIGHT = 34
+const TAB_SELECTION_KEY = 'toodope.tabs.selection'
+
+function isHeader(name) {
+  return typeof name === 'string' && name.startsWith('#')
+}
+
+function readSelection() {
+  const value = shared(TAB_SELECTION_KEY)
+  if (!value || typeof value !== 'object' || !Array.isArray(value.ids))
+    return null
+  return {
+    space: typeof value.space === 'string' ? value.space : null,
+    ids: value.ids.filter((id) => typeof id === 'string'),
+  }
+}
 
 // Black or white text, whichever reads better on a program's background.
 function inkOn(hex) {
@@ -83,14 +99,23 @@ function helpersByTab(allPanes, allTerminals) {
   return helpers
 }
 
-function tabMoveIndex(tabs, sourceID, targetID, after) {
-  const from = tabs.findIndex((tab) => tab.id === sourceID)
-  const target = tabs.findIndex((tab) => tab.id === targetID)
-  if (from < 0 || target < 0) return null
+function movedOrder(tabs, movedIDs, targetID, after) {
+  const moved = new Set(movedIDs)
+  if (!moved.size || moved.has(targetID)) return null
 
-  const boundary = target + (after ? 1 : 0)
-  const destination = boundary - (from < boundary ? 1 : 0)
-  return destination === from ? null : destination + 1
+  const current = tabs.map((tab) => tab.id)
+  const remaining = current.filter((id) => !moved.has(id))
+  const target = remaining.indexOf(targetID)
+  if (target < 0) return null
+
+  const insertion = target + (after ? 1 : 0)
+  const moving = current.filter((id) => moved.has(id))
+  const order = [
+    ...remaining.slice(0, insertion),
+    ...moving,
+    ...remaining.slice(insertion),
+  ]
+  return order.every((id, index) => id === current[index]) ? null : order
 }
 
 function afterMiddle(event) {
@@ -107,6 +132,27 @@ function contains(bounds, point) {
     point.y >= bounds.y &&
     point.y <= bounds.y + bounds.height
   )
+}
+
+// Total changed files in one tab's header panes, counting each project once.
+// Uses the Git details the spaces list already collects for every pane.
+function tabChangedFiles(space, tab, allPanes, gitInfo) {
+  if (!space) return 0
+  const seen = new Set()
+  let total = 0
+
+  for (const pane of allPanes) {
+    if (pane.tab !== tab.id || !pane.cwd || !isHeader(pane.name)) continue
+    const key = JSON.stringify([space.machine ?? null, pane.cwd])
+    const git = gitInfo?.[key]
+    if (!git) continue
+    const project = git.top ?? key
+    if (seen.has(project)) continue
+    seen.add(project)
+    total += Number(git.changed) || 0
+  }
+
+  return total
 }
 
 function lead(panes, tab) {
@@ -153,21 +199,83 @@ export default class VerticalTabs extends View {
     this.scroll = ScrollHandle.new()
     this.selected = undefined
     this.listHeight = undefined
+    this.anchor = null
+    this.activeTabId = null
   }
 
-  beginDrag(tab, event, cx) {
+  saveSelection(space, ids) {
+    if (!space) return
+    const wanted = ids instanceof Set ? ids : new Set(ids)
+    const next = (space.tabs ?? [])
+      .map((tab) => tab.id)
+      .filter((id) => wanted.has(id))
+    const stored = readSelection()
+    if (
+      stored &&
+      stored.space === space.id &&
+      JSON.stringify(stored.ids) === JSON.stringify(next)
+    )
+      return
+    setShared(TAB_SELECTION_KEY, { space: space.id, ids: next })
+  }
+
+  selectWithModifier(tab, event, space, selected, cx) {
+    const order = (space.tabs ?? []).map((item) => item.id)
+    if (event.modifiers.shift) {
+      const anchor = order.includes(this.anchor) ? this.anchor : tab.id
+      const from = order.indexOf(anchor)
+      const to = order.indexOf(tab.id)
+      if (from < 0 || to < 0) return
+      const [start, end] = from <= to ? [from, to] : [to, from]
+      if (!order.includes(this.anchor)) this.anchor = anchor
+      this.saveSelection(space, new Set(order.slice(start, end + 1)))
+    } else {
+      const next = new Set(selected)
+      if (next.has(tab.id)) next.delete(tab.id)
+      else next.add(tab.id)
+      this.anchor = tab.id
+      this.saveSelection(space, next)
+    }
+    cx.notify()
+  }
+
+  beginDrag(tab, event, cx, space, selected) {
     cx.stop_propagation()
 
     if (event.click_count === 2) {
       this.drag = null
       this.ignoreClickUntil = Date.now() + 300
+      this.anchor = tab.id
+      this.saveSelection(space, new Set([tab.id]))
       run('tab.rename', { id: tab.id })
       return
+    }
+
+    if (
+      event.modifiers.platform ||
+      event.modifiers.control ||
+      event.modifiers.shift
+    ) {
+      this.drag = null
+      this.ignoreClickUntil = Date.now() + 300
+      this.selectWithModifier(tab, event, space, selected, cx)
+      return
+    }
+
+    let ids = [tab.id]
+    if (selected.has(tab.id) && selected.size > 1) {
+      ids = (space.tabs ?? [])
+        .map((item) => item.id)
+        .filter((id) => selected.has(id))
+    } else {
+      this.anchor = tab.id
+      this.saveSelection(space, new Set([tab.id]))
     }
 
     const point = event.position ?? { x: 0, y: 0 }
     this.drag = {
       id: tab.id,
+      ids,
       start: point,
       point,
       pressedAt: Date.now(),
@@ -194,6 +302,13 @@ export default class VerticalTabs extends View {
     this.drag.active ||= this.dragReady(this.drag, point)
 
     if (this.drag.active) {
+      if (this.drag.ids.includes(tab.id)) {
+        if (this.drag.target) {
+          this.drag.target = null
+          cx.notify()
+        }
+        return
+      }
       this.drag.target = {
         id: tab.id,
         after: afterMiddle(event),
@@ -210,6 +325,22 @@ export default class VerticalTabs extends View {
     this.commitDrag(tab.id, cx)
   }
 
+  moveTabs(space, ids, targetID, after) {
+    const order = movedOrder(space.tabs ?? [], ids, targetID, after)
+    if (!order) return
+
+    const current = (space.tabs ?? []).map((tab) => tab.id)
+    const simulated = current.slice()
+    for (let index = 0; index < order.length; index++) {
+      if (simulated[index] === order[index]) continue
+      const from = simulated.indexOf(order[index])
+      if (from < 0) continue
+      simulated.splice(from, 1)
+      simulated.splice(index, 0, order[index])
+      run('tab.move', { id: order[index], index: index + 1 })
+    }
+  }
+
   commitDrag(clickedID, cx) {
     const drag = this.drag
     this.drag = null
@@ -217,15 +348,13 @@ export default class VerticalTabs extends View {
 
     const space = spaces().find((item) => item.active)
     if (space && drag.active && drag.target) {
-      const index = tabMoveIndex(
-        space.tabs ?? [],
-        drag.id,
-        drag.target.id,
-        drag.target.after,
-      )
-      if (index !== null) run('tab.move', { id: drag.id, index })
+      this.moveTabs(space, drag.ids, drag.target.id, drag.target.after)
       this.ignoreClickUntil = Date.now() + 300
     } else if (!drag.active && drag.id === clickedID) {
+      if (space) {
+        this.anchor = clickedID
+        this.saveSelection(space, new Set([clickedID]))
+      }
       run('tab.select', { id: clickedID })
     }
 
@@ -261,10 +390,41 @@ export default class VerticalTabs extends View {
     const space = spaces().find((item) => item.active)
     const tabs = space?.tabs ?? []
     const allPanes = panes()
+    const gitInfo = shared('space.gitInfo') ?? {}
     const activeCounts = shared('space.activeTabTerminalCounts') ?? {}
     const running = runningTerminals()
     const helpers = helpersByTab(allPanes, terminals())
     const active = tabs.findIndex((tab) => tab.active)
+
+    const storedSelection = readSelection()
+    let selectedIds = new Set()
+    if (space) {
+      if (storedSelection?.space === space.id) {
+        const valid = new Set(tabs.map((tab) => tab.id))
+        selectedIds = new Set(storedSelection.ids.filter((id) => valid.has(id)))
+        if (selectedIds.size !== storedSelection.ids.length)
+          this.saveSelection(space, selectedIds)
+      } else if (storedSelection?.space !== space.id) {
+        this.saveSelection(space, new Set())
+      }
+    }
+
+    // Keyboard shortcuts and commands can change the active tab without going
+    // through a row click; collapse the selection to the new active tab so the
+    // old one does not stay highlighted.
+    const activeId = tabs[active]?.id ?? null
+    if (activeId !== this.activeTabId) {
+      if (space && activeId && this.activeTabId !== null) {
+        const stored = readSelection()
+        const current = stored?.space === space.id ? stored.ids : []
+        if (!(current.length === 1 && current[0] === activeId)) {
+          this.anchor = activeId
+          this.saveSelection(space, new Set([activeId]))
+          selectedIds = new Set([activeId])
+        }
+      }
+      this.activeTabId = activeId
+    }
 
     if (active !== this.selected) {
       this.selected = active
@@ -282,52 +442,57 @@ export default class VerticalTabs extends View {
     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78)
 
     const stop = (_e, cx) => cx.stop_propagation()
+    const multiSelect = selectedIds.size > 1
 
     const row = (tab) => {
       const leadPane = lead(allPanes, tab.id)
       const program = leadPane?.program
       const name = label(tab, leadPane)
-      const ink = tab.active ? (sheetInk ?? t.foreground) : t.muted
+      const selected = selectedIds.has(tab.id)
+      const header = isHeader(tab.name)
+      const changed = header
+        ? tabChangedFiles(space, tab, allPanes, gitInfo)
+        : 0
+      const surface = tab.active ? (sheetColor ?? t.background) : t.chrome
+      // Three clearly separate surfaces: active follows the sheet, headers take
+      // a vivid theme wash, and selected rows take a distinct hue. In a
+      // multi-selection even the active row shows the selected fill.
+      const headerFill = mix(surface, t.done, 0.52)
+      const selectedFill = mix(t.chrome, t.working, 0.5)
+      const picked = selected && (multiSelect || !tab.active)
+      const rowFill = picked
+        ? selectedFill
+        : tab.active
+          ? header
+            ? headerFill
+            : surface
+          : header
+            ? headerFill
+            : null
+      const tint = header || picked
+      const ink = tint
+        ? inkOn(rowFill)
+        : tab.active
+          ? (sheetInk ?? t.foreground)
+          : t.muted
+      const rowCloseInk = tint ? mix(rowFill, ink, 0.78) : closeInk
+      const countInk = tint ? ink : t.ansi2
+      const fillInset = tab.active ? 5 : 3
+      // A header with changes is two tight lines, like a space row, inside
+      // the same overall row height and fill.
+      const compact = header && changed > 0
 
-      return h_flex()
-        .id(`vt-${tab.id}`)
-        .relative()
-        .h(ROW_HEIGHT)
+      const line = h_flex()
+        .h(compact ? 18 : ROW_HEIGHT)
         .flex_none()
         .px(8)
         .gap(9)
         .items_center()
-        .rounded(8)
-        .text_size(12.5)
-        .when(tab.active, (el) =>
-          el.bg(sheetColor ?? t.background).font_medium(),
-        )
-        .when(!tab.active && !this.drag?.active, (el) =>
-          el.hover((s) => s.bg(t.hover)),
-        )
-        .text_color(ink)
-        .when(this.drag?.active && this.drag.id === tab.id, (el) =>
-          el.opacity(0.35),
-        )
-        .on_mouse_down('left', (e, cx) => this.beginDrag(tab, e, cx))
-        .on_mouse_move((e, cx) => this.hoverTab(tab, e, cx))
-        .on_mouse_up('left', (e, cx) => this.finishDrag(tab, e, cx))
-        .on_mouse_down('right', (_e, cx) => {
-          cx.stop_propagation()
-          this.cancelDrag(cx)
-
-          openOverlay({
-            mod: 'menu',
-            kind: 'popup',
-            width: 200,
-            props: { tab: 'tab', target: { id: tab.id, space: space.id } },
-          })
-        })
         .when(Boolean(program?.icon), (el) =>
           el.child(
             div()
               .flex_none()
-              .opacity(tab.active ? 1 : 0.6)
+              .opacity(tab.active || tint ? 1 : 0.6)
               .child(
                 program.tint
                   ? svg(program.icon).size(14).text_color(ink)
@@ -342,7 +507,7 @@ export default class VerticalTabs extends View {
               .flex_none()
               .gap(3)
               .items_center()
-              .text_color(t.ansi2)
+              .text_color(countInk)
               .tooltip(
                 `${activeCounts[tab.id]} active terminal${activeCounts[tab.id] === 1 ? '' : 's'} in this tab, including helpers`,
               )
@@ -376,7 +541,7 @@ export default class VerticalTabs extends View {
             div()
               .id(`vt-close-${tab.id}`)
               .flex_none()
-              .text_color(closeInk ?? t.dim)
+              .text_color(rowCloseInk ?? t.dim)
               .hover((s) => s.text_color(ink))
               .on_mouse_down('left', stop)
               .on_mouse_up('left', (_e, cx) => this.cancelDrag(cx))
@@ -388,33 +553,110 @@ export default class VerticalTabs extends View {
               .child(svg('mods/pane/close.svg').size(12)),
           ),
         )
-        .when(tab.active, (el) =>
-          el.child(
-            div()
-              .absolute()
-              .top(1)
-              .left(1)
-              .right(1)
-              .bottom(1)
-              .rounded(7)
-              .border(1)
-              .border_color(t.accent),
-          ),
-        )
-        .when(this.drag?.active && this.drag.target?.id === tab.id, (el) =>
-          el.child(
-            div()
-              .id(`vt-drop-indicator-${tab.id}`)
-              .absolute()
-              .left(8)
-              .right(8)
-              .h(2)
-              .rounded(1)
-              .bg(t.accent)
-              .when(this.drag.target.after, (line) => line.bottom(-2))
-              .when(!this.drag.target.after, (line) => line.top(-2)),
-          ),
-        )
+
+      return (
+        v_flex()
+          .id(`vt-${tab.id}`)
+          .relative()
+          .flex_none()
+          .rounded(8)
+          .text_size(12.5)
+          // The fill sits inset from the active ring so the outline reads clearly
+          // even when its accent color is close to the header or selection wash.
+          .when(Boolean(rowFill), (el) =>
+            el.child(
+              div()
+                .absolute()
+                .top(fillInset)
+                .left(fillInset)
+                .right(fillInset)
+                .bottom(fillInset)
+                .rounded(6)
+                .bg(rowFill),
+            ),
+          )
+          .when(tab.active, (el) => el.font_medium())
+          .when(
+            !tab.active && !selected && !header && !this.drag?.active,
+            (el) => el.hover((s) => s.bg(t.hover)),
+          )
+          .text_color(ink)
+          .when(this.drag?.active && this.drag.ids.includes(tab.id), (el) =>
+            el.opacity(0.35),
+          )
+          .on_mouse_down('left', (e, cx) =>
+            this.beginDrag(tab, e, cx, space, selectedIds),
+          )
+          .on_mouse_move((e, cx) => this.hoverTab(tab, e, cx))
+          .on_mouse_up('left', (e, cx) => this.finishDrag(tab, e, cx))
+          .on_mouse_down('right', (_e, cx) => {
+            cx.stop_propagation()
+            this.cancelDrag(cx)
+            if (!selectedIds.has(tab.id)) {
+              this.anchor = tab.id
+              this.saveSelection(space, new Set([tab.id]))
+            }
+
+            openOverlay({
+              mod: 'toodope-tab-menu',
+              kind: 'popup',
+              width: 220,
+              props: { tabId: tab.id, space: space.id },
+            })
+          })
+          .when(compact, (el) => el.pt(6).pb(8).gap(1))
+          .child(line)
+          // Header tabs show their changed files on a second line, like a
+          // space row's change count; it stays within the header fill.
+          .when(compact, (el) =>
+            el.child(
+              h_flex()
+                .h(15)
+                .flex_none()
+                .gap(4)
+                .items_center()
+                .pl(31)
+                .text_size(10.5)
+                .text_color(mix(rowFill, ink, 0.82))
+                .tooltip(
+                  `${changed} changed file${changed === 1 ? '' : 's'} across this tab's header panes`,
+                )
+                .child(svg('mods/workspace-chrome/file-text.svg').size(12))
+                .child(String(changed)),
+            ),
+          )
+          .when(tab.active, (el) =>
+            el.child(
+              div()
+                .absolute()
+                .top(1)
+                .left(1)
+                .right(1)
+                .bottom(1)
+                .rounded(7)
+                .border(1)
+                .border_color(t.accent),
+            ),
+          )
+          .when(
+            this.drag?.active &&
+              this.drag.target?.id === tab.id &&
+              !this.drag.ids.includes(tab.id),
+            (el) =>
+              el.child(
+                div()
+                  .id(`vt-drop-indicator-${tab.id}`)
+                  .absolute()
+                  .left(8)
+                  .right(8)
+                  .h(2)
+                  .rounded(1)
+                  .bg(t.accent)
+                  .when(this.drag.target.after, (line) => line.bottom(-2))
+                  .when(!this.drag.target.after, (line) => line.top(-2)),
+              ),
+          )
+      )
     }
 
     // Helpers belong to their parent's tab but have no pane (and so no row of
@@ -503,6 +745,11 @@ export default class VerticalTabs extends View {
                     .child(String(tabs.length)),
                 ),
               ),
+          )
+          .when(selectedIds.size > 1, (el) =>
+            el.child(
+              div().text_color(t.accent).child(`${selectedIds.size} selected`),
+            ),
           ),
       )
       .child(
@@ -512,7 +759,7 @@ export default class VerticalTabs extends View {
           .min_h(0)
           .px(8)
           .pt(4)
-          .gap(2)
+          .gap(4)
           .pb(8)
           .overflow_y_scrollbar()
           .mode('always')

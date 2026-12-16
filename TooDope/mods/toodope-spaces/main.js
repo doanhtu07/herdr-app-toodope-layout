@@ -56,13 +56,13 @@ const base = (path) => path.replace(/\/+$/, '').split('/').pop()
 // Every pane's live folder in a space, once each, so two panes in the same
 // project do not count its changes twice. The project itself is the Git working
 // tree root when there is one, so subfolders and linked worktrees behave right.
-const panePlaces = (s, ps) => {
+const panePlaces = (s, ps, include = () => true) => {
   const tabs = new Set((s.tabs ?? []).map((tab) => tab.id))
   const seen = new Set()
   const out = []
 
   for (const pane of ps) {
-    if (!tabs.has(pane.tab) || !pane.cwd) continue
+    if (!tabs.has(pane.tab) || !pane.cwd || !include(pane)) continue
     const key = JSON.stringify([s.machine ?? null, pane.cwd])
     if (seen.has(key)) continue
     seen.add(key)
@@ -71,6 +71,11 @@ const panePlaces = (s, ps) => {
 
   return out
 }
+
+// Only panes named "#Title" are header panes; space rows count changes from
+// those panes, while the footer still follows the chosen pane.
+const isHeaderPane = (pane) =>
+  typeof pane.name === 'string' && pane.name.startsWith('#')
 
 const projectOf = (key, git) => git?.top ?? key
 
@@ -462,12 +467,12 @@ export default class Spaces extends View {
     )
   }
 
-  // Total changed files across the space's panes, counting each project once.
+  // Total changed files across the space's header panes, counting each project once.
   changedIn(s, ps) {
     const seen = new Set()
     let total = 0
     let known = false
-    for (const key of panePlaces(s, ps)) {
+    for (const key of panePlaces(s, ps, isHeaderPane)) {
       const g = this.git[key]
       if (!g) continue
       known = true
@@ -1004,7 +1009,7 @@ export default class Spaces extends View {
                     .items_center()
                     .text_color(t.ansi3)
                     .tooltip(
-                      `${changed} changed file${changed === 1 ? '' : 's'} across this space's projects`,
+                      `${changed} changed file${changed === 1 ? '' : 's'} across this space's header panes`,
                     )
                     .child(svg('mods/workspace-chrome/file-text.svg').size(12))
                     .child(String(changed)),
@@ -1230,7 +1235,9 @@ export default class Spaces extends View {
           .flex_1()
           .min_h(0)
           .px(8)
+          .pt(4)
           .pb(14)
+          .gap(4)
           .overflow_y_scrollbar()
           .mode('always')
           .on_mouse_move((event, cx) => this.moveSpacePointer(event, cx))

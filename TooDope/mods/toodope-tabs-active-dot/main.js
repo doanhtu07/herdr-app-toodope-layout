@@ -91,35 +91,54 @@ function find(node, id) {
 
 export default class TabBar extends View {
   init() {
-    this.panels = JSON.parse(localStorage.getItem('panels') ?? '{}')
+    const stored = localStorage.getItem('panel.view')
+    this.known = stored !== null
+    this.panelView = null
+    if (stored !== null) {
+      try {
+        this.panelView = JSON.parse(stored)
+      } catch {
+        this.panelView = null
+      }
+    }
+    this.space = undefined
+    this.pending = null
   }
 
-  // The side panel is remembered per space: switching shows that space's choice
-  // (closed if it never had one), and opening or closing it records it.
+  rememberPanel(view) {
+    if (this.panelView === view) return
+    this.panelView = view
+    localStorage.setItem('panel.view', JSON.stringify(view))
+  }
+
+  // The right column's open/closed state and Tabs/Agents view are global:
+  // opening it in one space shows the same view after switching spaces.
   syncPanel(space, panel, body, enabled) {
     if (!space || !panel) return
 
     const now = panel.hidden ? null : (body?.active ?? null)
+    const want = enabled.includes(this.panelView) ? this.panelView : null
+
+    if (!this.known) {
+      this.known = true
+      this.space = space.id
+      this.rememberPanel(enabled.includes(now) ? now : null)
+      return
+    }
 
     if (space.id !== this.space) {
-      const first = this.space === undefined
       this.space = space.id
       this.pending = null
 
-      if (!(first && !(space.id in this.panels))) {
-        const stored = this.panels[space.id] ?? null,
-          want = enabled.includes(stored) ? stored : null
+      if (want !== now) {
+        this.pending = { want, until: Date.now() + 1000 }
 
-        if (want !== now) {
-          this.pending = { want, until: Date.now() + 1000 }
+        if (want) {
+          run('layout.select', { stack: 'panel-body', child: want })
+          run('layout.show', { id: 'panel' })
+        } else run('layout.hide', { id: 'panel' })
 
-          if (want) {
-            run('layout.select', { stack: 'panel-body', child: want })
-            run('layout.show', { id: 'panel' })
-          } else run('layout.hide', { id: 'panel' })
-
-          return
-        }
+        return
       }
     }
 
@@ -129,10 +148,7 @@ export default class TabBar extends View {
       this.pending = null
     }
 
-    if (this.panels[space.id] === now) return
-    this.panels[space.id] = now
-
-    localStorage.setItem('panels', JSON.stringify(this.panels))
+    this.rememberPanel(now)
   }
 
   render() {
