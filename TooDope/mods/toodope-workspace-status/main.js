@@ -92,6 +92,30 @@ function place(space, ps) {
   return ps.find((pane) => tabs.has(pane.tab) && pane.cwd)?.cwd || space.folder
 }
 
+// The same pane details the pane header's terminal-ID control copies.
+function paneDetails(pane, space) {
+  const tab = space?.tabs?.find((item) => item.id === pane.tab)
+
+  return [
+    ['Terminal ID', pane.terminal],
+    ['Pane ID', pane.pane],
+    ['Tab ID', pane.tab],
+    ['Tab', tab?.name],
+    ['Space ID', space?.id],
+    ['Space', space?.name],
+    ['Program', pane.program?.name],
+    ['App', pane.app],
+    ['Directory', pane.cwd],
+    ['Branch', pane.branch],
+    ['Status', pane.status],
+  ]
+    .filter(
+      ([, value]) => value !== undefined && value !== null && value !== '',
+    )
+    .map(([label, value]) => `${label}: ${value}`)
+    .join('\n')
+}
+
 const isWindowsPath = (path) => /^[a-z]:[\\/]/i.test(path) || /^\\\\/.test(path)
 const powershellQuote = (value) => `'${String(value).replace(/'/g, "''")}'`
 
@@ -278,6 +302,7 @@ export default class WorkspaceStatus extends View {
         else if (command === 'active-terminals') this.openActiveTerminals()
         else if (command === 'new-space') this.newSpace(cx)
         else if (command === 'copy-path') this.copyChosenPath(cx)
+        else if (command === 'copy-pane-info') this.copyChosenPaneInfo(cx)
         else if (command === 'open-vscode') this.openChosenProject(cx)
         else if (command === 'rename-tab-pane') this.renameTabPane(panes())
       }
@@ -629,6 +654,26 @@ export default class WorkspaceStatus extends View {
     notify({
       title: `Copied ${paths.length} paths`,
       body: text,
+      level: 'success',
+    })
+  }
+
+  copyChosenPaneInfo(cx) {
+    const { space, chosen } = this.chosenContext()
+    if (!chosen) {
+      notify({
+        title: 'No pane to copy',
+        body: 'The active space has no chosen pane.',
+        level: 'info',
+      })
+      return
+    }
+
+    const details = paneDetails(chosen, space)
+    cx.write_to_clipboard(details)
+    notify({
+      title: 'Copied pane details',
+      body: chosen.terminal ?? chosen.pane,
       level: 'success',
     })
   }

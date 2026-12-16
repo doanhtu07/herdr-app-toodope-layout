@@ -49,6 +49,12 @@
       "words": "clipboard cwd folder directory absolute"
     },
     {
+      "title": "Copy pane info",
+      "command": "toodope-workspace-status.copy-pane-info",
+      "group": "TooDope",
+      "words": "clipboard terminal pane tab space id details context"
+    },
+    {
       "title": "Open in VS Code",
       "command": "toodope-workspace-status.open-vscode",
       "group": "TooDope",

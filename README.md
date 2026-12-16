@@ -15,7 +15,7 @@ TooDope layout for Herdr App.
 - **Tabs:** an active-terminal dot with its count, helper terminals nested under their tab, plus Files, Changes, and Agents panel controls.
 - **Pane header:** a green dot marks panes with a foreground process, and a button copies the pane's full context.
 - **Bottom bar:** chosen-pane copy-path and VS Code actions, plus machine-wide active-terminal count and the chosen pane's branch and changed-file count. Click the active-terminal count to see active terminals grouped by space.
-- **Command palette:** Navigate back, Navigate forward, Recent spaces, Copy path, and Open in VS Code commands; the pane actions act on the focused-pane history or the chosen pane.
+- **Command palette:** Navigate back, Navigate forward, Recent spaces, Copy path, Copy pane info, and Open in VS Code commands; the pane actions act on the focused-pane history or the chosen pane.
 - **Fuzzy picker:** Cmd+P (Ctrl+P) opens every space, tab, and pane, including quiet spaces. Letters match in order with the best match first, matched letters light up, and ↑/↓, Enter, and Esc navigate, open, and close.
 
 ## Development
